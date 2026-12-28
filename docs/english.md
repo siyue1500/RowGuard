@@ -1,0 +1,30 @@
+# RowGuard RGB-D
+
+RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. There are no downloaded weights or external services.
+
+## Try it
+
+```bash
+python -m pip install .
+rowguard demo --out demo-run
+python -m unittest discover -s tests -v
+```
+
+![Synthetic masked fruit with a depth error, highlighted repair and resulting silhouette](synthetic.png)
+
+The demo generates five overlapping views. It runs two separate examples, a known-offset strip stitch and a calibrated repair of a 49-pixel notch. Look for `demo-run/repaired/strict.png`, `events.png` and `audit.csv`. The tests check exact recovery against synthetic ground truth, ID invariance, depth bounds and geometric safeguards.
+
+## Your data
+
+Use `demo-run/fixture/strip.json` as a template. Each view supplies an RGB image, a registered uint16 depth image in millimetres, a uint8 source map and a horizontal left-edge pixel offset called `origin`. Zero depth is invalid. Source 1 means measured, 2 projected, and 3 or higher inferred. Omitted sources are unknown and cannot provide measurement evidence. Frames must have equal dimensions, distinct monotone offsets and overlap. Camera motion estimation and calibration must be performed upstream.
+
+```bash
+rowguard stitch strip.json --out outputs/base
+rowguard run outputs/base/input.json --out outputs/repair --near-mm 0 --far-mm 1200 --detect
+```
+
+Use a new output folder per run. The depth band is inclusive. Strict output can include estimated depths. The preview may retain additional conflict pixels from an upstream mask. Use PNG for measurements.
+
+For an existing panorama, see `demo-run/fixture/input.json` and the [schema with examples](format.md). The optional calibrated pipeline uses an inverse coordinate field to detect anisotropic resampling. The baseline stitcher uses integer translations and a minimum-cost seam. It does not create a dense camera map. Two-view supplemental candidates are review-only. The detector is intended for small, bright, compact fruit under inspection lighting. Similar-looking fruit, long occlusions, camera rotations, and large parallax need manual review. The output does not certify one-to-one fruit counts.
+
+See the [validation notes](validation.md) for test scope and remaining risks. The repository includes only a synthetic fixture generator. No redistribution license has been selected.
