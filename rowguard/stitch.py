@@ -5,7 +5,23 @@ from pathlib import Path
 import numpy as np
 import cv2 as cv
 from .io_utils import planes, write, inside
-from .detect import peaks
+from .detect import peaks, compact
+
+
+def fruit_candidates(rgb, depth, near, far):
+    """Check the outer annulus as well as the small colour peak.
+
+    A bright cable can be wide enough to pass a distance-transform
+    threshold, but lacks a compact, illuminated interior.
+    """
+    pad = 36
+    padded = cv.copyMakeBorder(rgb, pad, pad, pad, pad, cv.BORDER_CONSTANT)
+    for x, y, r, z, patch in peaks(rgb, depth, near, far):
+        if r < 6:
+            continue
+        chip = padded[y : y + 2 * pad + 1, x : x + 2 * pad + 1]
+        if compact(chip, r, 1):
+            yield x, y, r, z, patch
 
 
 def seam(cost):
@@ -140,7 +156,7 @@ def stitch(file, out, near=0, far=1200):
                     ),
                     patch,
                 )
-                for u, v, r, d, patch in peaks(low, lz, near, far)
+                for u, v, r, d, patch in fruit_candidates(low, lz, near, far)
             ]
         )
     for obs in associate(detections):

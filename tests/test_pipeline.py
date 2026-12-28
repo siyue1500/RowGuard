@@ -141,6 +141,17 @@ class Regression(unittest.TestCase):
         z[:, 37:39] = 1800
         self.assertIsNone(cluster(a, z, 14, z < 1200))
 
+    def test_reflective_rail_is_not_a_fruit(self):
+        from rowguard.stitch import fruit_candidates
+
+        image = np.zeros((140, 210, 3), np.uint8)
+        image[35:50, :] = 215
+        cv.circle(image, (81, 101), 14, (31, 54, 217), -1)
+        depth = np.full(image.shape[:2], 790, np.uint16)
+        candidates = list(fruit_candidates(image, depth, 0, 1200))
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0][:2], (81, 101))
+
 
 if __name__ == "__main__":
     unittest.main()
