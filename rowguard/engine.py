@@ -149,6 +149,55 @@ def calibration(scene, t, grid, c):
     return np.where(good[:, :, None], sensor, grid), good
 
 
+def coherent_neighbour(scene, obs, t, other):
+    """Only sample both centres together if their relative position is supported."""
+    x, y, _ = other
+    candidates = [n for n in scene.tracks if (round(n["x"]), round(n["y"])) == (x, y)]
+    if len(candidates) != 1:
+        return False
+    n = candidates[0]
+    if n.get("owner") != obs["i"] or n.get("state") != "whole" or "map" not in n:
+        return False
+    poses = {a["i"]: a for a in n["obs"]}
+    anchor = poses.get(obs["i"])
+    if not anchor or not (max(1, scene.near) <= anchor["z"] <= scene.far):
+        return False
+    offset = np.array([anchor["x"] - obs["x"], anchor["y"] - obs["y"]])
+    limit = 0.65 * min(obs["r"], anchor["r"])
+    if (
+        np.linalg.norm(offset - [x - t["x"], y - t["y"]]) > limit
+        or abs(anchor["z"] - obs["z"]) > 55
+    ):
+        return False
+    aligned = 0
+    for a in t["obs"]:
+        b = poses.get(a["i"])
+        if (
+            b
+            and max(1, scene.near) <= min(a["z"], b["z"])
+            and max(a["z"], b["z"]) <= scene.far
+            and abs(a["z"] - b["z"]) <= 55
+        ):
+            d = [b["x"] - a["x"], b["y"] - a["y"]]
+            aligned += int(np.linalg.norm(offset - d) <= limit)
+    return aligned >= 3
+
+
+def stem_transition(raw, mosaic, rad, r, scale):
+    """Avoid dragging the neighbouring stalk into a shared native crop."""
+
+    def stalk(image):
+        b, g, red = cv.split(image)
+        return (g > 97) & (g > 1.03 * red) & (g > 1.15 * b)
+
+    # 取两幅图均能看到的亮茎。只在果心之外限制位移，保留果肉本身的形状。
+    shared = stalk(raw) & stalk(mosaic) & (rad > 1.2)
+    if shared.sum() <= 0.2 * r * r:
+        return None
+    dist = cv.distanceTransform(np.uint8(~shared), cv.DIST_L2, 5)
+    return np.maximum(smooth((1.3 - rad) / 0.46), smooth((dist - 6 * scale) / (6 * scale)))
+
+
 def process(scene, t, locked, events, threshold):
     s = scene.s
     # 一次只审查一条轨迹。先写审查记录、计算候选图，直到最后通过所有保护条件才改长图。
@@ -287,7 +336,22 @@ def process(scene, t, locked, events, threshold):
     if not native and not ((rad <= 1.44) & ~mask).any():
         return stop("no_defect")
     # 先估计如何抵消形变，再让修正远离邻果。若新网格会翻折，减弱修正或保留原网格。
-    if displaced:
+    # 只有可靠的同帧轨迹才允许共享取样窗口。绝不跨锁区重复写入。
+    severe = (
+        displaced and measured > 1.2 and record["state"] == "whole" and support >= 3 and not paired
+    )
+    near_lock = severe and locked[sl].any()
+    partners = []
+    if severe:
+        for other in scene.neighbours:
+            ox, oy, orr = other
+            d = np.hypot(x - ox, y - oy)
+            if 0.55 * r <= d < 0.65 * r + 1.67 * orr and coherent_neighbour(scene, obs, t, other):
+                partners.append(other)
+    stem_gate = None
+    if partners:
+        stem_gate = stem_transition(raw0, im, rad, r, s)
+    if displaced and not near_lock:
         proposal = invert(sensor, grid, grid, rad)
         free = smooth((1.96 - rad) / 0.93)
         for ox, oy, orr in scene.neighbours:
@@ -298,6 +362,8 @@ def process(scene, t, locked, events, threshold):
             ):
                 continue
             free *= smooth((np.hypot(u - c + x - ox, v - c + y - oy) / orr - 1.28) / 0.8)
+        if stem_gate is not None:
+            free *= stem_gate
         from .geometry import safe_grid
 
         for strength in (1.0, 0.7, 0.4):
@@ -317,9 +383,15 @@ def process(scene, t, locked, events, threshold):
     # 权重为 1 时使用主帧，0 时沿用原长图候选。越接近邻果，给主帧的权重越低。
     if native:
         weight = (w if paired else smooth((1.65 - rad) / 0.60)) * gate
+        if partners:
+            weight = smooth((2.48 - rad) / 0.8) * gate
+            if stem_gate is not None:
+                weight *= stem_gate
         # Keep neighbouring validated centres anchored, except within a verified pair.
         for other in scene.neighbours:
             ox, oy, orr = other
+            if other in partners:
+                continue
             dist = np.hypot(x - ox, y - oy)
             if ox == t["x"] and oy == t["y"]:
                 continue
@@ -334,6 +406,13 @@ def process(scene, t, locked, events, threshold):
                 weight *= smooth((proximity - 0.70) / gap)
             else:
                 weight *= smooth((proximity - 0.92) / 0.75)
+        if near_lock:
+            # 收窄过渡带，不改动已经通过审查的邻果。若锁区侵入果心，仍会拒绝本次调整。
+            distance = cv.distanceTransform(np.uint8(~locked[sl]), cv.DIST_L2, 5)
+            free = smooth((distance - 1) / (5 * s))
+            weight *= free
+            if np.any(locked[sl] & (rad <= 1.0)):
+                return stop("overlap_review")
         # 邻果保护若迫使当前果心也被混合，放弃这次替换，尽量避免双轮廓。
         if weight[core].min() < 0.98:
             return stop("competing_core")
