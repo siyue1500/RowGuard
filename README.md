@@ -2,6 +2,8 @@
 
 **面向温室行扫描的番茄长图拼接、果实轮廓修复与逐轨迹审查**
 
+[中文代码课 · 从一颗果实读懂拼接与修复](docs/learning.zh-CN.md) · [运行练习](learn.py)
+
 [English guide](docs/english.md) · [输入与输出格式](docs/format.md) · [验证记录与局限](docs/validation.md)
 
 RowGuard 在重叠的 RGB-D 视图中追踪果实，检查接缝、局部拉伸和深度空洞。可靠时从同一张照片取回果实区域，或从其他视角投影边缘深度。无法消除歧义时保留原图，在 CSV 中给出原因。仅依赖 NumPy 和 OpenCV，CPU 可运行，无需训练、网络服务或模型权重。

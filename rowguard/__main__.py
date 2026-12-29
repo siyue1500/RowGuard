@@ -11,6 +11,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="rowguard", description="Audit or repair registered RGB-D row panoramas."
     )
+    # 学习入口。stitch 从多帧得到长图和候选轨迹，run 读取长图与轨迹，逐条决定改不改。
     sub = parser.add_subparsers(dest="mode", required=True)
     for name, description in [
         ("demo", "Create and repair a synthetic example"),
@@ -21,9 +22,11 @@ def main():
         if name != "demo":
             p.add_argument("manifest", type=Path)
         p.add_argument("--out", required=True, type=Path)
+        # 深度范围用毫米。保留 0.5 到 1.2 米时传 500 和 1200。默认下限 0 仍排除无效深度 0。
         p.add_argument("--near-mm", type=int, default=0)
         p.add_argument("--far-mm", type=int, default=1200)
         if name == "run":
+            # 这是变形程度的无量纲比值，只在有可信映射时参与几何判断。它和相机距离是两回事。
             p.add_argument(
                 "--threshold",
                 type=float,
@@ -41,6 +44,8 @@ def main():
     if not 0 <= args.near_mm < args.far_mm <= 65535:
         parser.error("Expected 0 <= near < far <= 65535")
     if args.mode == "demo":
+        # demo 平行演示两个实验。repaired 使用人工放入缺口的 input.json，
+        # stitched 使用 strip.json 的五帧。要串联请再对 stitched/input.json 运行 run。
         file = fixture(args.out / "fixture")
         run(file, args.out / "repaired", args.near_mm, args.far_mm)
         stitch(file.parent / "strip.json", args.out / "stitched", args.near_mm, args.far_mm)
