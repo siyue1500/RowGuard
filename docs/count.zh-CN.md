@@ -77,13 +77,29 @@ python -m rowguard count data/registered-rows --groups left --near-mm 500 --far-
 | --- | --- |
 | `--groups` | 默认三组全选。可按空格列出已有组名，各组只写一次 |
 | `--near-mm`、`--far-mm` | 默认为 0 和 1200 毫米，包含有效的两端值，深度 0 始终无效。按前后排间距和采集位置调整 |
-| `--reference-mm` | 默认为 800 毫米，用于把参考平面的水平位移换算为预期视差。应和输入 `origin` 的标定一致 |
+| `--reference-mm` | 已有配准清单时，显式参数优先。否则读各组的 `reference_mm`，缺失时为 800 毫米。须与 `origin` 标定一致 |
+| `--from-strips` | 输入改为各组的 `strip.json`。按组完成拼接与统计，参考距离由各组清单提供，不与 `--preview-root`、`--reference-mm` 混用 |
+| `--tomato-acl` | 首次自动下载校验过的 [YOLO11n 番茄检测器](detectors.md)，可用 `--threshold` 指定模型分数阈值。与 `--onnx` 互斥 |
 | `--preview-root` | 指向包含 `<组名>/final/preview.png` 的目录。底图需与长图坐标一致，仅用于标注 |
 | `--calibration` | 指向按组填写的标定 JSON。自定义输入路径或使用 `rowguard count` 时请显式传入 |
 
 默认脚本会在所选组的审查底图都存在时优先使用它们。否则依次查找配准目录旁的 `final/preview.png` 和清单中的 `panorama.rgb`。两者都没有时，仍可输出统计表和原帧缩略图。
 
 ## 4. 从原始序列生成统计输入
+
+### 已有 CSV 或相机帧
+
+先按[数据格式说明](format.md)准备每组一份 `frames.csv`。下方第一条命令生成可运行的五帧合成示例，替换为自己的数据时省去它。
+
+```bash
+python -m rowguard.scanline_demo --out outputs/source
+python -m rowguard.prepare outputs/source/frames.csv --out outputs/strips/left --scale 1 --reference-mm 800
+python -m rowguard count outputs/strips --groups left --from-strips --near-mm 500 --far-mm 1200 --out outputs/full
+```
+
+拼接结果位于 `outputs/full/rows/left/final/`，统计报告位于 `outputs/full/counts/report.html`。三组独立准备时分别输出到 `left`、`right`、`left_4k`。三组齐全后省略 `--groups` 即可一次处理。已完成拼接后比较检测器，可直接将 `outputs/full/rows` 作为输入，去掉 `--from-strips` 并指定新的输出目录。
+
+### 已有配准结果
 
 每组至少要有 `<组名>/registered/input.json`，也支持 `<组名>/input.json`。清单里的路径相对清单所在目录。可先打开第 2 节生成的 `input.json`，对照[完整字段说明](format.md)检查以下项目。
 
@@ -123,7 +139,13 @@ python count_tomatoes.py data/registered-rows --calibration tomato_calibration.j
 
 ## 6. 更换检测器和理解颜色
 
-默认模式在原始视角中寻找果心，再提取轮廓。若已有本地番茄专用 YOLOv8 检测模型，可用 OpenCV DNN 替换候选框生成步骤。
+默认模式在原始视角中寻找果心，再提取轮廓。若要使用已训练好的番茄检测器，运行下列命令。首次调用下载并校验 10.8 MB 的 ONNX 模型，之后使用本机缓存。
+
+```bash
+python count_tomatoes.py data/registered-rows --tomato-acl --out outputs/with-detector
+```
+
+详见[检测方法与实际效果图](detectors.md)。若已有自己的番茄专用 YOLOv8 或 YOLO11 检测模型，可用 OpenCV DNN 替换候选框生成步骤。
 
 ```bash
 python count_tomatoes.py data/registered-rows --groups left --onnx models/tomato.onnx --classes 1 --input-size 640 --threshold 0.25 --out outputs/left-onnx
@@ -143,7 +165,7 @@ python count_tomatoes.py data/registered-rows --groups left --onnx models/tomato
 | `<组名>/summary.json` | 各颜色体积与估重、深度范围、输入尺寸、检测模式和标定配置 |
 | `<组名>/fruits.csv` | 每条轨迹一行，包含本次编号、状态、原因、长图坐标、代表帧、颜色、尺寸和估重依据 |
 | `<组名>/observations.csv` | 每次观测一行，含零起始帧号、原帧果心与框、四色投票、深度及来源标记 |
-| `<组名>/thumbs/`、`<组名>/annotated.jpg` | 代表帧局部和已计入目标的编号图。缺少对应底图时不生成编号图 |
+| `<组名>/thumbs/`、`<组名>/annotated.jpg` | 代表帧局部和已计入目标的编号图。缺少对应底图或计入果心超出底图时跳过编号图。坐标越界时在报告和 `annotation_warning` 提示 |
 
 `counted` 计入四色小计。`review` 保留单视角、疑似断轨、重复或证据冲突的候选。`excluded` 表示果心实测均在前景区间外。仅在同一次运行的组内按编号关联文件。修改参数后编号可能变化。
 

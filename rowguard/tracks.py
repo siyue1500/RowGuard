@@ -137,7 +137,7 @@ def centres(im, z, band):
     return main
 
 
-def detect(seq, pos, band, s):
+def detect(seq, pos, band, s, reference_mm=800):
     nodes = []
     edges = []
     last = []
@@ -174,8 +174,9 @@ def detect(seq, pos, band, s):
                         continue
                     if min(r, a["r"]) < 0.58 * max(r, a["r"]):
                         continue
-                    # 用约 800 mm 的参考平面预测视差。此处是两次深度取平均，因此分子写成 1600。
-                    dx = abs(x - a["x"] - movement * 1600 / (a["z"] + dep))
+                    # 参考平面的像素位移折算到两次观测的平均深度。
+                    expected = movement * reference_mm / ((a["z"] + dep) * 0.5)
+                    dx = abs(x - a["x"] - expected)
                     if dx > min(53, 11 + 0.28 * movement) or x < a["x"] - 6:
                         continue
                     color = np.mean(abs(col - tone))
@@ -201,8 +202,8 @@ def detect(seq, pos, band, s):
     return nodes, edges
 
 
-def build(seq, pos, band, s):
-    nodes, edges = detect(seq, pos, band, s)
+def build(seq, pos, band, s, reference_mm=800):
+    nodes, edges = detect(seq, pos, band, s, reference_mm)
     key = "fruit"
     tracks = []
     # 先全局连线，再为每条路径确定一个长图位置。单次检测在此被过滤。

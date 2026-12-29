@@ -144,6 +144,11 @@ class LaunchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "合成单元测试.onnx"
             file.write_bytes(model.SerializeToString())
-            result = TomatoONNX(file, side=128)(np.zeros((128, 64, 3), "u1"))
+            detector = TomatoONNX(file, side=128)
+            self.assertEqual(detector.kind, "onnx")
+            self.assertEqual(detector.config["name"], file.name)
+            self.assertEqual(len(detector.config["sha256"]), 64)
+            self.assertEqual(detector.config["input_size"], 128)
+            result = detector(np.zeros((128, 64, 3), "u1"))
             self.assertEqual(len(result), 1)
             self.assertEqual([result[0][k] for k in ("x1", "y1", "x2", "y2")], [20, 48, 44, 80])

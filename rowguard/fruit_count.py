@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 import csv
 import json
+import warnings
 import cv2 as cv
 import numpy as np
 
@@ -36,8 +37,8 @@ SIZE_TEXT = {
     "insufficient_samples": "称重样本不足",
     "multiple_weight_bases": "估重参数重复",
 }
-FRUIT_FIELDS = "id status reason color confidence quality frame x y views depth_mm depth_basis anchor width_mm height_mm volume_cm3 weight_g views_measured volume_spread_cm3 size_reason size_code weight_reason weight_basis thumb".split()
-OBS_FIELDS = "id frame x y r x0 y0 x1 y1 seed depth_mm direct quality red orange yellow green volume_cm3 size_reason".split()
+FRUIT_FIELDS = "id status reason color confidence quality detector_score frame x y views depth_mm depth_basis anchor width_mm height_mm volume_cm3 weight_g views_measured volume_spread_cm3 size_reason size_code weight_reason weight_basis thumb".split()
+OBS_FIELDS = "id frame x y r x0 y0 x1 y1 seed depth_mm direct quality detector_score red orange yellow green volume_cm3 size_reason".split()
 
 
 def load_json(path):
@@ -86,6 +87,7 @@ def make_node(candidate, index, origin, rgb, z, src, cal, near, far):
         direct=direct,
         votes={c: float(candidate["color_votes"].get(c, 0)) for c in COLORS},
         quality=float(candidate["quality"]),
+        detector_score=candidate.get("detector_score"),
         tone=tone,
         seed=candidate.get("track_id"),
         size=size,
@@ -117,9 +119,15 @@ def gather(file, doc, cal, near, far, detector):
         if shape is not None and shape != z.shape:
             raise ValueError("Frame resolution changed inside group")
         shape = z.shape
+        # 高度裁剪只影响长图的可见范围。保留全帧量尺，防止焦距和分辨率错配。
+        visible = doc.get("panorama_height", shape[0])
+        if type(visible) is not int or not 0 < visible <= shape[0]:
+            raise ValueError("Invalid panorama_height for this group")
         boxes = detector(rgb) if detector is not None else None
         candidates = detect_frame(rgb, scale=scale, seeds=seeds[i], boxes=boxes)
         for c in candidates:
+            if c["y"] >= visible:
+                continue
             nodes.append(make_node(c, i, f["origin"], rgb, z, src, cal, near, far))
         if i == 0 or (i + 1) % 20 == 0 or i + 1 == len(frames):
             print(f"  {i+1}/{len(frames)} frames, {len(nodes)} observations", flush=True)
@@ -128,16 +136,23 @@ def gather(file, doc, cal, near, far, detector):
 
 def draw_inventory(path, rows, folder, scale):
     if path is None:
-        return False
+        return False, None
     rgb = read(path)
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"Expected colour panorama at {path}")
-    for obj in rows:
-        if obj["status"] != "counted":
-            continue
+    # 检查整张底图后再绘制，避免标注只显示部分已计入的果实。
+    height, width = rgb.shape[:2]
+    selected = [o for o in rows if o["status"] == "counted"]
+    outside = sum(not (0 <= o["x"] < width and 0 <= o["y"] < height) for o in selected)
+    if outside:
+        message = (
+            f"{folder.name}: skipped annotated.jpg because {outside}/{len(selected)} counted "
+            f"centres fall outside the {width}x{height} panorama. Check preview coordinates."
+        )
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
+        return False, message
+    for obj in selected:
         x, y = obj["x"], obj["y"]
-        if not (0 <= x < rgb.shape[1] and 0 <= y < rgb.shape[0]):
-            continue
         radius = max(4, round(obj["best"]["r"])) + 2 * scale
         ink = BGR[obj["color"]]
         cv.circle(rgb, (x, y), radius, ink, scale, cv.LINE_AA)
@@ -146,7 +161,7 @@ def draw_inventory(path, rows, folder, scale):
         for col, w in [((4, 4, 4), 3 * scale), (ink, scale)]:
             cv.putText(rgb, label, point, cv.FONT_HERSHEY_SIMPLEX, 0.37 * scale, col, w, cv.LINE_AA)
     write(folder / "annotated.jpg", rgb)
-    return True
+    return True, None
 
 
 def serialize(group, rows, cal, folder):
@@ -192,11 +207,19 @@ def totals(objects):
     )
 
 
-def count_group(group, file, folder, cal, near, far, reference, detector=None, preview=None):
+def _motion_reference(value):
+    if type(value) not in (float, int) or not 0 < value <= 65535:
+        raise ValueError("Expected 0 < reference_mm <= 65535 in millimetres")
+    return value
+
+
+def count_group(group, file, folder, cal, near, far, reference=None, detector=None, preview=None):
     doc = load_json(file)
     scale = doc.get("scale", 1)
     if doc.get("version", 1) != 1:
         raise ValueError("Unsupported manifest version")
+    # 允许不同相机组提供不同的视差参考平面。命令行显式指定时覆盖各组清单。
+    reference = _motion_reference(doc.get("reference_mm", 800) if reference is None else reference)
     nodes, origins, (h, w), anchors = gather(file, doc, cal, near, far, detector)
     paths = associate(nodes, scale, reference)
     rows = [decide(path, origins, w, scale, near, far, reference, anchors) for path in paths]
@@ -214,12 +237,13 @@ def count_group(group, file, folder, cal, near, far, reference, detector=None, p
             preview = base
         elif doc.get("panorama", {}).get("rgb"):
             preview = file.parent / doc["panorama"]["rgb"]
-    annotated = draw_inventory(preview, rows, folder, scale)
+    annotated, annotation_warning = draw_inventory(preview, rows, folder, scale)
     result = dict(
         group=group,
         frames=len(origins),
         width=w,
         height=h,
+        panorama_height=doc.get("panorama_height", h),
         observations=len(nodes),
         counts=counts,
         total=len(selected),
@@ -228,9 +252,11 @@ def count_group(group, file, folder, cal, near, far, reference, detector=None, p
         **totals(selected),
         by_color={c: totals([o for o in selected if o["color"] == c]) for c in COLORS},
         annotated=annotated,
+        annotation_warning=annotation_warning,
         band_mm=[near, far],
         reference_mm=reference,
-        detector="onnx" if detector is not None else "opencv",
+        detector=getattr(detector, "kind", "custom") if detector is not None else "opencv",
+        detector_config=getattr(detector, "config", {}),
         calibration=cal,
     )
     (folder / "summary.json").write_text(
@@ -247,13 +273,15 @@ def count_all(
     calibration=None,
     near_mm=0,
     far_mm=1200,
-    reference_mm=800,
+    reference_mm=None,
     detector=None,
     preview_root=None,
 ):
     """Run in one process, one camera group at a time. No cross-group merge."""
-    if not 0 <= near_mm < far_mm <= 65535 or not 0 < reference_mm <= 65535:
-        raise ValueError("Check foreground band and motion reference in millimetres")
+    if not 0 <= near_mm < far_mm <= 65535:
+        raise ValueError("Check foreground band in millimetres")
+    if reference_mm is not None:
+        _motion_reference(reference_mm)
     groups = list(groups)
     if not groups or len(set(groups)) != len(groups) or not set(groups) <= set(GROUPS):
         raise ValueError("Expected distinct groups from left, right, left_4k")

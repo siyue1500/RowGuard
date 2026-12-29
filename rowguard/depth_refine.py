@@ -151,6 +151,12 @@ def ellipse(r):
     return cv.getStructuringElement(cv.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
+def fillable(z, src):
+    """Allow a real hole or an estimate, protecting unknown nonzero depth as well."""
+    # 来源 0 且深度 0 是相机空洞。来源 0 但非零的旧读数没有足够依据改写。
+    return (src >= 3) | ((src == 0) & (z == 0))
+
+
 def colors(im):
     b, g, r = cv.split(cv.GaussianBlur(im, (3, 3), 0.75))
     warm = (r >= 60) & (r >= g * 1.15) & (r >= b * 1.65)
@@ -171,7 +177,7 @@ def targets(rgb, z, band):
     return band
 
 
-def support(v, band):
+def support(v, band, *, strict=False):
     # Pool only estimates clearly inside the selected boundaries. Require
     # consistent disparity and reject neighborhoods with competing surfaces.
     good = band.mask(v, 60)
@@ -191,7 +197,30 @@ def support(v, band):
     close = window(band.mask(v, 170))
     unanimous = (close == total) & (close >= 3)
     trusted = (n >= 3) & (n >= 0.70 * total) & ((var < 80**2) | unanimous) & band.mask(avg, 90)
+    if strict:
+        # 无深度区域没有已有表面可供参照。要求邻域视差票没有远景冲突且离散度小。
+        trusted &= (n == total) & (var < 45**2)
     return np.where(trusted, np.rint(avg), 0).astype(np.uint16)
+
+
+def hole_support(rgb, votes, band):
+    """Extend consistent disparity only a short distance through matching plant colours."""
+    # 上方可能整片没有相机深度。先在果肉/叶片内寻找多个一致的双向视差点，
+    # 再沿同类颜色连通传播。孤立票和仅靠颜色猜测的区域都保持未测状态。
+    result = np.zeros_like(votes)
+    for tone in colors(rgb):
+        z = np.where(tone, votes, 0).astype(np.uint16)
+        ref = support(z, band, strict=True)
+        valid = tone & (ref > 0)
+        seeds = valid & band.mask(z, 60)
+        if not seeds.any():
+            continue
+        connected = seeds.astype(np.uint8)
+        for _ in range(8):
+            connected = cv.dilate(connected, None) & valid.astype(np.uint8)
+        take = connected > 0
+        result[take] = ref[take]
+    return result
 
 
 def edge_tile(rgb, z, s, confidence, band):
@@ -236,8 +265,8 @@ def search(patch, target, x, y, rx, ry):
     return l + xx + r, t + yy + r, cc
 
 
-def disparity(load, spans, distance, top, s, targets=None):
-    # 使用相同条带的两个视角，双向模板匹配通过后用标定的 800 mm 参考平面换算距离。
+def disparity(load, spans, distance, top, s, targets=None, reference_mm=800):
+    # 使用相同条带的两个视角，双向模板匹配通过后用标定参考平面换算距离。
     @lru_cache(maxsize=4)
     def frame(i):
         height = max(340, len(top) + 35)
@@ -290,16 +319,18 @@ def disparity(load, spans, distance, top, s, targets=None):
                 )
                 if abs(tx - p) > 3 or abs(ty - q) > 3 or reverse < 0.78:
                     continue
-                votes[y, x] = round(800 * base / delta)
+                estimate = round(reference_mm * base / delta)
+                if 0 < estimate <= 65535:
+                    votes[y, x] = estimate
     frame.cache_clear()
     return votes
 
 
-def refine_depth(load, spans, distance, img, z, src, s, band):
+def refine_depth(load, spans, distance, img, z, src, s, band, reference_mm=800):
     # 先用稀疏视差检查上方丢失的深度。传感器实测点不参与替换。
     h, w = 300, img.shape[1] // s
     rgb = cv.resize(img[: h * s], (w, h), interpolation=cv.INTER_AREA)
-    v = disparity(load, spans, distance, rgb, s)
+    v = disparity(load, spans, distance, rgb, s, reference_mm=reference_mm)
     prior = v.copy()
     depth = z[: h * s : s, ::s]
     origin = src[: h * s : s, ::s]
@@ -336,7 +367,7 @@ def refine_depth(load, spans, distance, img, z, src, s, band):
     rgb = img
     ref = cv.resize(rgb[: HEIGHT * s], (rgb.shape[1] // s, HEIGHT), interpolation=cv.INTER_AREA)
     pick = targets(ref, z[: HEIGHT * s : s, ::s], band)
-    v = disparity(load, spans, distance, ref, s, pick)
+    v = disparity(load, spans, distance, ref, s, pick, reference_mm)
     top = v[: len(prior)]
     top[top == 0] = prior[top == 0]
 
@@ -344,11 +375,24 @@ def refine_depth(load, spans, distance, img, z, src, s, band):
         j = min(i + 1300, v.shape[1])
         a, b = max(0, i - 55), min(v.shape[1], j + 55)
         conf = support(v[:, a:b], band)
+        sl = np.s_[: HEIGHT * s, a * s : b * s]
+        tile = np.s_[: HEIGHT * s, i * s : j * s]
+        keep = np.s_[:, (i - a) * s : (j - a) * s]
+        missing = (src[tile] == 0) & (z[tile] == 0)
+        if missing.any():
+            # 原始空洞只走多票复核路径，不走上方针对已有空间估计值的单票传播。
+            raw = hole_support(ref[:, a:b], v[:, a:b], band)
+            if s != 1:
+                raw = cv.resize(raw, ((b - a) * s, HEIGHT * s), interpolation=cv.INTER_NEAREST)
+            if s > 1:
+                warm, green = colors(rgb[tile])
+                missing &= warm | green
+            take = missing & (raw[keep] > 0)
+            z[tile][take] = raw[keep][take]
+            src[tile][take] = 4
         if s != 1:
             conf = cv.resize(conf, ((b - a) * s, HEIGHT * s), interpolation=cv.INTER_NEAREST)
-        sl = np.s_[: HEIGHT * s, a * s : b * s]
-        patch = edge_tile(rgb[sl], z[sl], s, conf, band)[:, (i - a) * s : (j - a) * s]
-        tile = np.s_[: HEIGHT * s, i * s : j * s]
+        patch = edge_tile(rgb[sl], z[sl], s, conf, band)[keep]
         add = (patch > 0) & (src[tile] >= 3) & band.mask(patch)
         z[tile][add] = patch[add]
         src[tile][add] = 5

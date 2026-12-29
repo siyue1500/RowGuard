@@ -20,7 +20,7 @@ def main(argv=None):
         if args.calibration is None and path.is_file():
             args.calibration = path
         preview = outputs / "rowguard_audit"
-        if args.preview_root is None and all(
+        if not args.from_strips and args.preview_root is None and all(
             (preview / group / "final" / "preview.png").is_file() for group in args.groups
         ):
             args.preview_root = preview

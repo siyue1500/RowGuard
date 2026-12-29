@@ -2,6 +2,25 @@
 
 所有输入路径相对清单文件所在目录。坐标以左上角为原点，向右、向下为正，采用零起始整数像素。请使用可信本地清单。禁止将包含本机路径、真实照片或深度数据的清单提交至公开仓库。
 
+## 从 CSV 生成清单
+
+每个相机组使用单独的 UTF-8 CSV。路径相对 CSV 文件，遇到逗号时用双引号包围。已经有深度来源图时，使用四列。
+
+```csv
+rgb,depth,origin,source
+rgb/a.png,depth/a.png,160,source/a.png
+rgb/b.png,depth/b.png,80,source/b.png
+rgb/c.png,depth/c.png,0,source/c.png
+```
+
+```bash
+python -m rowguard.prepare data/frames.csv --out outputs/strips/left --scale 1 --reference-mm 800
+```
+
+只有在深度图完全来自传感器时，才可删去 `source` 整列并显式添加 `--sensor-depth`。这样会把非零值标为实测 1，零值标为未知 0。已经插值或补齐的深度需要原始来源图。两种输入不能混用。
+
+命令按帧检查类型、尺寸与横移顺序，产生 `strip.json`，保留对原 RGB-D 文件的引用。请保持原始文件可访问。它不替代相机标定、RGB 与深度配准或位移测量。标准拼接要求有重叠、单向横移，输入宽度为 720 或 2160 像素，详见[采集要求](scanline.md)。计数与拼接都读取 `reference_mm`，默认 800 毫米。该参数定义 `origin` 位移对应的物理平面，和筛选前景距离的 `--far-mm` 分开。
+
 ## 横移序列
 
 ```json

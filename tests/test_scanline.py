@@ -5,7 +5,7 @@ from importlib.util import find_spec
 if find_spec("scipy") is None or find_spec("numba") is None:
     raise unittest.SkipTest("Install the scanline extra for these tests")
 from rowguard.tracks import solve, anchor, consistent
-from rowguard.ownership import reroute, assess, project
+from rowguard.ownership import Controller, reroute, assess, project
 from rowguard.protect import status
 
 from pathlib import Path
@@ -29,7 +29,9 @@ class ResearchPipeline(unittest.TestCase):
             logs = json.loads((base / "seams.json").read_text())
             self.assertEqual(len(logs), 4)
             self.assertEqual([item["origin"] for item in logs], [360, 440, 520, 600])
-            records = json.loads((base / "input.json").read_text())["tracks"]
+            manifest = json.loads((base / "input.json").read_text())
+            self.assertEqual(manifest["reference_mm"], 800)
+            records = manifest["tracks"]
             self.assertTrue(any(t.get("map") and t["state"] == "whole" for t in records))
             z = read(case / "final/depth.png")
             mask = read(case / "final/mask.png") > 0
@@ -39,6 +41,36 @@ class ResearchPipeline(unittest.TestCase):
             self.assertFalse(mask[-1, -1])
             with self.assertRaises(ValueError):
                 scanline(path, case)
+
+    def test_custom_reference_is_shared_by_tracking_and_disparity(self):
+        from rowguard.io_utils import write
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = fixture(root / "sample")
+            doc = json.loads(path.read_text())
+            for value in [True, -4, 0, 65536, "900", None, float("nan")]:
+                doc["reference_mm"] = value
+                path.write_text(json.dumps(doc))
+                with self.assertRaisesRegex(ValueError, "reference_mm"):
+                    scanline(path, root / "invalid")
+            # 参考平面与果实同步调整到 1500 mm，帧间位移仍为 80 像素。
+            # 如果轨迹误用原来的 800，预测偏差超过门限，无法建立跨帧连接。
+            for frame in doc["frames"]:
+                depth_file = path.parent / frame["depth"]
+                z = read(depth_file)
+                z[z == 800] = 1500
+                write(depth_file, z)
+            doc["reference_mm"] = 1500
+            path.write_text(json.dumps(doc))
+            case = root / "case"
+            scanline(path, case, far=1600)
+            base = case / "registered"
+            manifest = json.loads((base / "input.json").read_text())
+            self.assertEqual(manifest["reference_mm"], 1500)
+            self.assertTrue(any(t["mode"] == "cross" for t in manifest["tracks"]))
+            votes = read(base / "disparity.png")
+            self.assertGreater(np.count_nonzero(votes == 1500), 5)
 
     def test_bad_motion(self):
         with TemporaryDirectory() as folder:
@@ -52,6 +84,21 @@ class ResearchPipeline(unittest.TestCase):
 
 
 class ScanlineTest(unittest.TestCase):
+    def test_4k_track_is_not_reassigned_after_native_projection(self):
+        t = dict(mode="cross", stable=True, x=380, obs=[
+            dict(i=9, x=380, y=40, r=7, q=0.92), dict(i=8, x=280, y=40, r=7, q=0.92)
+        ])
+        control = Controller([t], np.arange(0, 901, 100), 3)
+        d = dict(cost=np.zeros((80, 100), "f"), offsets=np.zeros((2, 80, 100, 2), "i2"))
+        for i in range(9):
+            control.choose(d, np.full(80, 55.0), [], [])
+            if i == 0:
+                # scanline 在第一次确定来源后切换回原生像素。1140 落在更晚的参考条带中。
+                t["x"] = 3 * (360 + t["a"][0])
+        self.assertEqual(t["x"], 1140)
+        self.assertEqual(t["frames"], [9, 8])
+        self.assertEqual(t["owner"], 9)
+
     def test_similar_neighbours(self):
         # Shift a close pair together. A narrow local search alone may
         # select the partner 22 px away even though both are in view.
@@ -107,6 +154,56 @@ L3 = Band(0, 1200)
 
 
 class TestRepair(unittest.TestCase):
+    def test_colour_rim_accepts_raw_empty_pixel_only(self):
+        from rowguard.contour import finish
+
+        im = np.zeros((100, 160, 3), np.uint8)
+        cv.circle(im, (40, 50), 20, (15, 44, 200), -1)
+        cv.circle(im, (120, 50), 20, (15, 44, 200), -1)
+        z = np.zeros(im.shape[:2], np.uint16)
+        cv.circle(z, (40, 50), 14, 800, -1)
+        src = (z > 0).astype(np.uint8)
+        z[48:51, 57] = 1700
+        src[48:51, 57] = (0, 1, 2)
+        strict, visual, _ = finish(im, z, src, L3.mask(z), 1, L3)
+        self.assertTrue(strict[51, 57])
+        self.assertEqual((z[51, 57], src[51, 57]), (800, 7))
+        self.assertTrue(visual[48:51, 57].all())
+        self.assertFalse(strict[48:51, 57].any())
+        self.assertEqual(z[48:51, 57].tolist(), [1700] * 3)
+        self.assertEqual(src[48:51, 57].tolist(), [0, 1, 2])
+        self.assertFalse(strict[:, 80:].any())
+        self.assertFalse(src[:, 80:].any())
+
+    def test_raw_holes_require_consistent_disparity_or_nearby_surface(self):
+        from unittest.mock import patch
+        from rowguard.depth_refine import refine_depth
+
+        im = np.zeros((900, 240, 3), np.uint8)
+        for x in (35, 95, 155):
+            cv.circle(im, (x, 60), 24, (17, 57, 195), -1)
+        z = np.zeros(im.shape[:2], np.uint16)
+        src = np.zeros_like(z, dtype=np.uint8)
+        z[58:61, 34] = 1600
+        src[58:61, 34] = (0, 1, 2)
+
+        def disparity(load, spans, distance, top, *args, **kwargs):
+            votes = np.zeros(top.shape[:2], np.uint16)
+            votes[60, 28:43:7] = [798, 800, 802]
+            votes[60, 95] = 811
+            votes[60, 148:163:7] = [800, 1010, 808]
+            votes[60, 208:223:7] = 800
+            return votes
+
+        with patch("rowguard.depth_refine.disparity", side_effect=disparity):
+            refine_depth(None, [], [], im, z, src, 1, L3)
+        self.assertEqual((z[60, 35], src[60, 35]), (800, 4))
+        self.assertEqual(z[58:61, 34].tolist(), [1600] * 3)
+        self.assertEqual(src[58:61, 34].tolist(), [0, 1, 2])
+        # 孤立视差、深度不一致和黑背景均不能补齐。
+        self.assertFalse(z[:, 65:].any())
+        self.assertFalse(src[:, 65:].any())
+
     def test_bridge(self):
         im = np.zeros((64, 140, 3), np.uint8)
         im[21:41, 5:135] = (92, 177, 131)

@@ -166,7 +166,9 @@ class Controller:
         assert end - x == d["cost"].shape[1]
         items = []
         for t in self.tracks:
-            if t["mode"] != "cross" or not x <= t["x"] < end:
+            # 每个锚点仅分配一次。归属确认后横坐标会变成原生像素，4K 下
+            # 不能再拿这个三倍坐标匹配后续 720 参考尺度条带，否则会覆盖来源帧。
+            if t["mode"] != "cross" or "frames" in t or not x <= t["x"] < end:
                 continue
             obs = {a["i"]: a for a in t["obs"]}
             t["frames"] = [i, j]

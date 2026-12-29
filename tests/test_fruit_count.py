@@ -124,6 +124,19 @@ class CountCases(unittest.TestCase):
         with self.assertRaises(ValueError):
             count_all(self.root, self.out)
 
+    def test_registered_crop_excludes_fruit_below_panorama(self):
+        scene(self.root / "left")
+        manifest = self.root / "left/registered/input.json"
+        doc = json.loads(manifest.read_text(encoding="utf8"))
+        doc["panorama_height"] = 140
+        manifest.write_text(json.dumps(doc), encoding="utf8")
+        with redirect_stdout(io.StringIO()):
+            (result,) = count_all(self.root, self.out, groups=["left"])
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["height"], 340)
+        self.assertEqual(result["panorama_height"], 140)
+        self.assertTrue(all(obj["y"] < 140 for obj in result["fruits"]))
+
     def test_cli_and_band(self):
         scene(self.root / "left")
         with redirect_stdout(io.StringIO()):
@@ -132,6 +145,99 @@ class CountCases(unittest.TestCase):
         self.assertEqual(data["total"], 0)
         self.assertEqual(data["excluded"], 5)
         self.assertIsNone(data["weight_g"])
+
+    def test_group_reference_and_explicit_override(self):
+        scene(self.root / "left")
+        scene(self.root / "right")
+        manifest = self.root / "right" / "registered" / "input.json"
+        doc = json.loads(manifest.read_text(encoding="utf8"))
+        doc["reference_mm"] = 940.5
+        manifest.write_text(json.dumps(doc), encoding="utf8")
+        with redirect_stdout(io.StringIO()):
+            reports = count_all(self.root, self.out, groups=["left", "right"])
+            self.assertEqual([g["reference_mm"] for g in reports], [800, 940.5])
+            override = self.out.parent / "override"
+            main(
+                [
+                    str(self.root),
+                    "--groups",
+                    "right",
+                    "--out",
+                    str(override),
+                    "--reference-mm",
+                    "900",
+                ]
+            )
+            summary = json.loads((override / "right" / "summary.json").read_text(encoding="utf8"))
+            self.assertEqual(summary["reference_mm"], 900)
+            for i, invalid in enumerate((0, True, "950", -1, 65536, None)):
+                with (
+                    self.subTest(invalid=invalid),
+                    self.assertRaisesRegex(ValueError, "reference_mm"),
+                ):
+                    doc["reference_mm"] = invalid
+                    manifest.write_text(json.dumps(doc), encoding="utf8")
+                    count_all(self.root, self.out.parent / f"invalid-{i}", groups=["right"])
+
+    def test_mismatched_preview_never_silently_loses_centres(self):
+        scene(self.root / "left")
+        # 仅最后一颗在底图范围以外。不能误把只剩三个编号的图片当作完整结果。
+        write(self.root / "left" / "registered" / "pano.png", np.zeros((340, 270, 3), "u1"))
+        with self.assertWarnsRegex(RuntimeWarning, "1/4 counted"), redirect_stdout(io.StringIO()):
+            (result,) = count_all(self.root, self.out, groups=["left"])
+        self.assertEqual(result["total"], 4)
+        self.assertEqual(result["detector"], "opencv")
+        self.assertEqual(result["detector_config"], {})
+        self.assertTrue(all(f["detector_score"] is None for f in result["fruits"]))
+        folder = self.out / "left"
+        summary = json.loads((folder / "summary.json").read_text(encoding="utf8"))
+        self.assertFalse(summary["annotated"])
+        self.assertIn("1/4 counted", summary["annotation_warning"])
+        self.assertFalse((folder / "annotated.jpg").exists())
+        for path in [folder / "fruits.csv", self.out / "report.html", self.out / "summary.csv"]:
+            self.assertTrue(path.is_file())
+
+    def test_external_score_independent_of_contour_quality(self):
+        from rowguard.demo import fixture
+
+        manifest = fixture(self.root / "left" / "registered")
+        frames = json.loads(manifest.read_text(encoding="utf8"))["frames"]
+        qualities = []
+        for score in (0.4, 0.9):
+            origins = iter(f["origin"] for f in frames)
+
+            def detector(rgb):
+                origin = next(origins)
+                return [
+                    dict(x1=x - origin - 17, y1=y - 17, x2=x - origin + 18, y2=y + 18, score=score)
+                    for x, y in [(100, 80), (215, 82), (280, 93), (365, 63)]
+                    if 17 <= x - origin < rgb.shape[1] - 17
+                ]
+
+            detector.config = {"threshold": 0.25}
+            dest = self.out / str(score)
+            with redirect_stdout(io.StringIO()):
+                (result,) = count_all(self.root, dest, groups=["left"], detector=detector)
+            self.assertEqual(result["detector"], "custom")
+            self.assertEqual(result["detector_config"], detector.config)
+            self.assertEqual((result["total"], result["review"]), (4, 0))
+            qualities.append([f["quality"] for f in result["fruits"]])
+            for name in ["fruits.csv", "observations.csv"]:
+                with (dest / "left" / name).open(encoding="utf-8-sig") as src:
+                    self.assertEqual(
+                        {float(r["detector_score"]) for r in csv.DictReader(src)}, {score}
+                    )
+        self.assertEqual(qualities[0], qualities[1])
+
+    def test_detector_score_weights_colour_and_representative_frame(self):
+        origins = [120, 60]
+        path = [node(i, 220 - o, o) for i, o in enumerate(origins)]
+        path[0].update(detector_score=0.3, votes={c: float(c == "orange") for c in COLORS})
+        path[1].update(detector_score=0.9)
+        result = decide(path, origins, 320, 1, 0, 1200, 800, {})
+        self.assertEqual((result["frame"], result["detector_score"]), (1, 0.9))
+        self.assertEqual((result["status"], result["color"]), ("counted", "red"))
+        self.assertEqual((result["confidence"], result["quality"]), (0.75, 0.88))
 
     def test_does_not_mix_views(self):
         origins = [90, 60, 60, 30, 0]

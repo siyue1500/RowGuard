@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from math import hypot, log
 import numpy as np
 
+from .fruit_vision import observation_weight
 from .tracks import solve
 
 COLORS = ("red", "orange", "yellow", "green")
@@ -97,7 +98,7 @@ def associate(nodes, scale, reference, max_gap=5):
 def poses(path, scale):
     # 停车连拍只保留质量最好的观测，避免同一角度反复投票。
     keep = []
-    for n in sorted(path, key=lambda a: -a["quality"]):
+    for n in sorted(path, key=observation_weight, reverse=True):
         if all(abs(n["origin"] - q["origin"]) >= 3 * scale for q in keep):
             keep.append(n)
     return sorted(keep, key=lambda a: a["frame"])
@@ -131,7 +132,7 @@ def locate(path, origins, width, scale):
         if 0 <= t <= 1 and dx * (a["origin"] - b["origin"]) > 0:
             cross.append(
                 (
-                    a["quality"] + b["quality"],
+                    observation_weight(a) + observation_weight(b),
                     center + (1 - t) * a["origin"] + t * b["origin"],
                     (1 - t) * a["y"] + t * b["y"],
                 )
@@ -140,7 +141,7 @@ def locate(path, origins, width, scale):
         _, x, y = max(cross)
         return x, y, "cross"
     # 首尾可见但始终未过线的果实属于端部。中间消失或被遮挡的残段单独保留。
-    a = max(path, key=lambda n: n["quality"] - 0.4 * abs(n["x"] - center) / width)
+    a = max(path, key=lambda n: observation_weight(n) - 0.4 * abs(n["x"] - center) / width)
     x = a["x"] + a["origin"]
     ends = [
         q
@@ -149,14 +150,14 @@ def locate(path, origins, width, scale):
         or (q["origin"] == min(origins) and q["x"] <= center)
     ]
     if ends:
-        q = max(ends, key=lambda q: q["quality"])
+        q = max(ends, key=observation_weight)
         return q["x"] + q["origin"], q["y"], "end"
     return x, a["y"], "partial"
 
 
 def decide(path, origins, width, scale, near, far, reference, anchors):
     obs = poses(path, scale)
-    best = max(obs, key=lambda a: a["quality"])
+    best = max(obs, key=observation_weight)
     x, y, mode = locate(path, origins, width, scale)
     seeds = Counter(n["seed"] for n in obs if n["seed"])
     if seeds:
@@ -165,7 +166,7 @@ def decide(path, origins, width, scale, near, far, reference, anchors):
             u, v = anchors[seed]
             if hypot(u - x, v - y) < max(best["r"] * 1.5, 20 * scale):
                 x, y = u, v
-    votes = {c: sum(n["quality"] * n["votes"][c] for n in obs) for c in COLORS}
+    votes = {c: sum(observation_weight(n) * n["votes"][c] for n in obs) for c in COLORS}
     top, second = sorted(COLORS, key=lambda c: -votes[c])[:2]
     total = sum(votes.values())
     confidence = votes[top] / total if total else 0
@@ -205,6 +206,7 @@ def decide(path, origins, width, scale, near, far, reference, anchors):
         color=color,
         confidence=round(confidence, 4),
         quality=quality,
+        detector_score=best.get("detector_score"),
         frame=best["frame"],
         views=len(obs),
         depth_mm=depth,

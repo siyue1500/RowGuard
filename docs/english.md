@@ -1,6 +1,6 @@
 # RowGuard RGB-D
 
-RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. There are no downloaded weights or external services.
+RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. The default pipeline runs offline. The optional pretrained detector downloads a version-pinned ONNX file on first use.
 
 ## Count tomatoes by camera group
 
@@ -13,6 +13,8 @@ python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-co
 ```
 
 Open `outputs/demo-count/report.html`. The synthetic scene has four targets. Volume estimation requires calibrated camera intrinsics and measured depth. Estimated mass also requires a density or paired volume and weight samples. Only eligible fruit contribute to the reported weight. Accuracy on field data requires separate validation. See the [Chinese manual](count.zh-CN.md) and [method notes](technical.zh-CN.md).
+
+To try the pretrained YOLO11n tomato detector, run `python -m rowguard.detector_demo --out outputs/detector-demo`. This command fetches the verified weights and a public CC0 test photo. Use `--tomato-acl` with `rowguard count` to run that detector on local frames. For an aligned RGB-D sweep with known horizontal offsets, `python -m rowguard.prepare` converts the input CSV to a strip manifest. The count option `--from-strips` runs stitching and counting together. See [detector setup and limitations](detectors.md) and [CSV format](format.md).
 
 ## Five-view scanline example
 

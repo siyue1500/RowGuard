@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import argparse
+import csv
 import json
 
 import cv2 as cv
@@ -39,6 +40,11 @@ def fixture(folder):
             frame[name] = f"{name}-{i}.png"
             write(folder / frame[name], layer)
         entries.append(frame)
+    # 同时导出可编辑的 CSV，供 prepare 命令验证真实数据的接入格式。
+    with (folder / "frames.csv").open("w", newline="", encoding="utf-8") as output:
+        writer = csv.DictWriter(output, fieldnames=["rgb", "depth", "origin", "source"])
+        writer.writeheader()
+        writer.writerows(entries)
     file = folder / "strip.json"
     file.write_text(json.dumps(dict(frames=entries), indent=2), encoding="utf8")
     return file

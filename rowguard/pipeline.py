@@ -74,7 +74,10 @@ def run(file, out, near=0, far=1200, threshold=1.12, detect=False):
     scene = Scene(file, near, far)
     # --detect 额外查找过线候选。它们只进入审查表，和允许自动修改的稳定轨迹分开。
     if detect:
-        candidates = supplement(scene)
+        reference = scene.doc.get("reference_mm", 800)
+        if type(reference) not in (float, int) or not 0 < reference <= 65535:
+            raise ValueError("Invalid reference_mm")
+        candidates = supplement(scene, reference)
         for t in candidates:
             if all(
                 a["q"] >= 0.90

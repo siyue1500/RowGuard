@@ -3,7 +3,7 @@
 import cv2 as cv
 import numpy as np
 from numba import njit
-from .depth_refine import ellipse
+from .depth_refine import ellipse, fillable
 
 
 @njit(cache=True)
@@ -77,7 +77,8 @@ def tile(rgb, z, src, mask, s, band):
     stem = (g > 89) & (g > r * 0.95) & (b < g * 1.24) & ((r > 0.43 * g) | (b > 0.9 * g))
     lit = (g > 60) & (g > r * 0.86) & (b < g * 1.37)
     anchors = np.where(inside & stem, z, 0).astype(np.uint16)
-    bridge = bridges(lit, anchors, ~mask & stem & (src >= 3), s)
+    eligible = fillable(z, src)
+    bridge = bridges(lit, anchors, ~mask & stem & eligible, s)
     # Morphological reconstruction gated by native colour and distance to a
     # thick, bright fruit core. Distinguish flesh from thin leaf highlights.
     add = bridge.copy()
@@ -100,7 +101,7 @@ def tile(rgb, z, src, mask, s, band):
         allowed = outer & (dist <= 14 * s) & (gap <= 8 * s)
         # Require an unbroken colour path back to foreground. More
         # conservative near contradictory observations and dark background.
-        allowed &= ((src >= 3) | ((gap <= 5 * s) & (peak >= 76))) & (reference > 0)
+        allowed &= (eligible | ((gap <= 5 * s) & (peak >= 76))) & (reference > 0)
         front = np.uint8(seed)
         for _ in range(9 * s):
             grow = (cv.dilate(front, None) > 0) & allowed
@@ -113,7 +114,7 @@ def tile(rgb, z, src, mask, s, band):
     seed = stem & supported
     if seed.any():
         d, ref = nearest(seed, depth)
-        take = lit & (d < 3 * s) & ~work & (add == 0) & (src >= 3)
+        take = lit & (d < 3 * s) & ~work & (add == 0) & eligible
         add[take] = ref[take]
     assert np.all(band.mask(add[add > 0]))
     # Only clear weak, very dark margin spill. Preserve sensor samples,
@@ -130,7 +131,7 @@ def tile(rgb, z, src, mask, s, band):
 
 def apply_depth(z, src, types, proposal, mask, band):
     """Apply inferred corrections only. Measured conflicts are display-only."""
-    conflict = (proposal > 0) & (src <= 2)
+    conflict = (proposal > 0) & ~fillable(z, src)
     update = (proposal > 0) & ~conflict
     src[update] = types[update]
     z[update] = proposal[update]
@@ -217,7 +218,7 @@ def finish(rgb, z, src, mask, s, band):
         add[limit:] = 0
         bridge[limit:] = False
         trim[limit:] = False
-        first = (add > 0) & (src[roi] >= 3)
+        first = (add > 0) & fillable(z[roi], src[roi])
         depth = np.where(first, add, z[roi])
         rim = fruit_rim(rgb[roi], depth, mask[roi] | first, s, band)
         add = np.where(add > 0, add, rim)

@@ -76,7 +76,7 @@ def supplement(scene, reference_mm=800):
                         or min(q, r) < 0.64 * max(q, r)
                     ):
                         continue
-                    # 参考深度 800 mm 用来粗估像素移动量，越近预计移动越大。这条启发式不是前景上限。
+                    # 参考深度（默认 800 mm）用来粗估像素移动量，越近预计移动越大。这条启发式不是前景上限。
                     if abs(u - x - dx * reference_mm / ((d + e) * 0.5)) > 12 + 0.2 * abs(dx):
                         continue
                     score = float(

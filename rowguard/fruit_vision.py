@@ -183,7 +183,9 @@ def _finish(hsv, mask, left, top, shape, method, identity, score=1.0):
             and identity is None
         ):
             return
-    quality = score * (0.5 + 0.5 * shape_score) * (0.72 if clipped else 1.0)
+    # 检测器的置信度和轮廓质量分开记录。模型已筛过检测分数，不能在轨迹
+    # 判断时把低于 0.46 的合格检测一律误判成轮廓不稳定。
+    quality = (0.5 + 0.5 * shape_score) * (0.72 if clipped else 1.0)
     return dict(
         x=float(x0 + x),
         y=float(y0 + y),
@@ -191,6 +193,7 @@ def _finish(hsv, mask, left, top, shape, method, identity, score=1.0):
         bbox=[x0, y0, x1, y1],
         mask=mask.astype(bool),
         quality=float(quality),
+        detector_score=score if method in ("box", "instance") else None,
         shape_score=float(shape_score),
         color_votes=votes,
         track_id=identity,
@@ -292,6 +295,12 @@ def _overlap(a, b):
     return same.sum() > 0.65 * min(a["mask"].sum(), b["mask"].sum())
 
 
+def observation_weight(item):
+    """Weight a view by both contour quality and optional detector evidence."""
+    score = item.get("detector_score")
+    return item["quality"] if score is None else item["quality"] * score
+
+
 def detect_frame(bgr, scale=1, seeds=(), boxes=None):
     """Detect one frame. An explicit box list, even empty, replaces proposals.
 
@@ -330,7 +339,7 @@ def detect_frame(bgr, scale=1, seeds=(), boxes=None):
             if result:
                 accepted.append(result)
     kept = []
-    for a in sorted(accepted, key=lambda p: -p["quality"]):
+    for a in sorted(accepted, key=observation_weight, reverse=True):
         if not any(_overlap(a, b) for b in kept):
             kept.append(a)
     return sorted(kept, key=lambda a: (a["x"], a["y"]))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rowguard-rgbd"
-version = "0.3.0"
+version = "0.3.1"
 description = "Stitch RGB-D crop rows, review fruit contours and count tomatoes across views"
 readme = "README.md"
 requires-python = ">=3.10"

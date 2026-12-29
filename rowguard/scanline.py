@@ -32,6 +32,10 @@ def registration(file, out, near=0, far=1200):
         raise ValueError("Invalid depth range")
     band = Band(near, far)
     cfg = json.loads(file.read_text(encoding="utf-8-sig"))
+    # origin 与 travel 表示相机在这个参考平面上的像素位移，与前景上限独立。
+    reference_mm = cfg.get("reference_mm", 800)
+    if type(reference_mm) not in (int, float) or not 0 < reference_mm <= 65535:
+        raise ValueError("reference_mm must be a positive distance in millimetres up to 65535")
     frames = cfg["frames"]
     s = cfg.get("scale", 1)
     if type(s) is not int or s not in (1, 3) or not 2 <= len(frames) <= 65535:
@@ -95,7 +99,7 @@ def registration(file, out, near=0, far=1200):
         return tuple(v[:height] for v in data)
 
     # 所有帧参与关联。近静止帧也能提供观测，但无需多铺一条重复的图像带。
-    tracks = build((load(i) for i in range(len(frames))), pos, band, s)
+    tracks = build((load(i) for i in range(len(frames))), pos, band, s, reference_mm)
     control.tracks = tracks
     out.mkdir(parents=True, exist_ok=True)
     (out / "maps").mkdir()
@@ -270,7 +274,7 @@ def registration(file, out, near=0, far=1200):
 
     sensor = src == 1
     measured = z[sensor]
-    votes = refine_depth(load, spans, distance, rgb, z, src, s, band)
+    votes = refine_depth(load, spans, distance, rgb, z, src, s, band, reference_mm)
     if not np.array_equal(measured, z[sensor]):
         raise RuntimeError("Disparity stage changed measured samples")
     load.cache_clear()
@@ -315,6 +319,8 @@ def registration(file, out, near=0, far=1200):
         dict(
             version=1,
             scale=s,
+            reference_mm=reference_mm,
+            panorama_height=height,
             frames=frames,
             tracks=tracks,
             panorama=dict(

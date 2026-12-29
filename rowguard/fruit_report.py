@@ -11,6 +11,7 @@ _ROW_FIELDS = (
     "color",
     "reason",
     "confidence",
+    "detector_score",
     "frame",
     "x",
     "y",
@@ -23,6 +24,8 @@ _ROW_FIELDS = (
 _GROUP_FIELDS = (
     "group",
     "frames",
+    "detector",
+    "annotation_warning",
     "counts",
     "total",
     "review",
@@ -49,6 +52,8 @@ def _local_url(value, *, single=False):
 def _group(report):
     # 只带展示字段，排除原帧、像素掩码及其他跟踪缓存。
     result = {k: report.get(k) for k in _GROUP_FIELDS}
+    config = report.get("detector_config") or {}
+    result["model_name"] = str(config.get("name", "")).replace(chr(92), "/").split("/")[-1]
     directory = _local_url(report["group"], single=True)
     if not directory:
         raise ValueError("Group must be a single relative directory name")
@@ -169,6 +174,7 @@ dialog p {white-space:pre-line;overflow-wrap:anywhere}
 <main class="wrap">
 <div class="summary">
 <section><div class="line spread"><h2 id="title"></h2><small id="frames"></small></div>
+<p class="callout" id="warning" hidden></p>
 <div class="line headline"><strong id="total"></strong>颗已计入
 <span id="pending" class="callout"></span><span id="excluded" class="muted"></span></div>
 <div id="bar" class="bar" aria-hidden="true"></div><div id="colors" class="swatches"></div>
@@ -227,7 +233,11 @@ function choose(i){
  group=groups[i];
  Array.from($('groups').children).forEach((e,j)=>e.setAttribute('aria-pressed',String(i===j)));
  $('title').textContent=name(group)+' · 组内计数';
- $('frames').textContent=fmt(group.frames)+' 帧';
+ const model=group.detector==='onnx'?'ONNX · '+group.model_name:
+  group.detector==='opencv'?'OpenCV 颜色与形状':group.detector||'';
+ $('frames').textContent=[fmt(group.frames)+' 帧',model].filter(Boolean).join(' · ');
+ $('warning').hidden=!group.annotation_warning;
+ $('warning').textContent=group.annotation_warning?'已计入的果心超出底图范围，本组跳过编号图。请核对底图尺寸和坐标。':'';
  $('total').textContent=fmt(group.total);
  $('pending').textContent='待核 '+fmt(group.review);
  $('excluded').textContent='已剔除 '+fmt(group.excluded);
@@ -257,7 +267,8 @@ function showPhoto(r){
  $('photoTitle').textContent=r.id+' · '+tones.get(color(r.color));
  $('large').src=r.thumb;
  $('caption').textContent=name(group)+' · 第 '+fmt(r.frame)+' 帧 · '+fmt(r.views)+' 次观测\\n'+
-  '长图坐标 ('+fmt(r.x,1)+', '+fmt(r.y,1)+') · 深度 '+fmt(r.depth_mm)+' mm';
+  '长图坐标 ('+fmt(r.x,1)+', '+fmt(r.y,1)+') · 深度 '+fmt(r.depth_mm)+' mm'+
+  (Number.isFinite(r.detector_score)?' · 检测分数 '+fmt(r.detector_score,3):'');
  $('photo').showModal();
 }
 function draw(){

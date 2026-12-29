@@ -219,6 +219,7 @@ def stitch(file, out, near=0, far=1200):
     manifest = dict(
         version=1,
         sharpen=False,
+        reference_mm=doc.get("reference_mm", 800),
         scale=s,
         panorama=dict(rgb="panorama.png", depth="z.png", source="source.png"),
         frames=frames,

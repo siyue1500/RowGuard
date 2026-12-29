@@ -80,7 +80,12 @@ class Report(unittest.TestCase):
     def test_group_navigation(self):
         # Execute the actual offline JS with a minimal in-memory DOM.
         path = write_report(
-            self.out, [sample("left", 23), sample("right", 0), sample("left_4k", 1)]
+            self.out,
+            [
+                dict(sample("left", 23), detector="onnx", detector_config={"name": "tomato.onnx"}),
+                dict(sample("right", 0), annotation_warning="bad size"),
+                sample("left_4k", 1),
+            ],
         )
         text = path.read_text(encoding="utf-8")
         data, js = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S)
@@ -103,6 +108,8 @@ class Report(unittest.TestCase):
         document.getElementById("records").textContent="""
         verify = """
         assert.equal($('total').textContent,'23');
+        assert.match($('frames').textContent,/ONNX.*tomato.onnx/);
+        assert.equal($('warning').hidden,true);
         assert.equal($('results').children.length,20);
         assert.match($('measurements').children[0].children[1].textContent,/部分覆盖/);
         assert.match($('measurements').children[1].children[1].textContent,/称重/);
@@ -118,6 +125,7 @@ class Report(unittest.TestCase):
         $('groups').children[1].onclick();assert.equal($('total').textContent,'0');
         assert.equal($('annotated').hidden,true);assert.equal($('annotated').href,undefined);
         assert.equal($('obsFile').href,'./right/observations.csv');
+        assert.equal($('warning').hidden,false);
         $('groups').children[2].onclick();assert.equal($('total').textContent,'1');
         assert.equal($('fruitFile').href,'./left_4k/fruits.csv');
         assert.equal($('annotated').href,'./left_4k/annotated.jpg');

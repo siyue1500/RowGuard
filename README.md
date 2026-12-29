@@ -4,7 +4,7 @@
 
 相机沿温室的一排番茄横移，同一串果实会出现在多张照片中。RowGuard 的目标是把这些照片拼成一张可追溯的长图，让每颗可见果实在同一组里尽可能只计一次，并能回到原帧检查它的颜色、轮廓和深度。
 
-**[安装与使用手册](docs/count.zh-CN.md)** · **[技术原理与计算示例](docs/technical.zh-CN.md)** · [输入格式](docs/format.md) · [中文代码课](docs/learning.zh-CN.md) · [English](docs/english.md)
+**[安装与使用手册](docs/count.zh-CN.md)** · **[果实检测方法与实测图](docs/detectors.md)** · **[技术原理与计算示例](docs/technical.zh-CN.md)** · [输入格式](docs/format.md) · [中文代码课](docs/learning.zh-CN.md) · [English](docs/english.md)
 
 ## 项目目标与当前功能
 
@@ -13,7 +13,7 @@
 | 保留前排果实轮廓 | 可调毫米范围、多视角深度复核、颜色引导补洞，分别保存严格掩码、预览和深度来源 | 1.2 米是示例上限。补全值有单独标记，不能等同于实测 |
 | 减少拼接断裂、重影和果实变形 | [双向光流、虚拟扫描线、全局轨迹和接缝重选](docs/scanline.md)，在原生像素尺度检查邻果和局部形变 | 需要已对齐的 RGB-D 序列与水平位移。遮挡和视差仍可造成漏检或重复 |
 | 便于存储和复核 | PNG 保存分析结果，JPEG 4:4:4 用于较小的浏览副本，保留逐轨迹决策记录 | JPEG 有损，压缩率随内容变化 |
-| 自动统计红、橙、黄、青果 | [逐帧检测、组内关联、投票判色](rowguard/fruit_count.py)，输出离线报告、编号长图及 CSV | 左侧、右侧、左侧 4K 局部各自统计。可选接入本地番茄 ONNX 模型 |
+| 自动统计红、橙、黄、青果 | [逐帧检测、组内关联、投票判色](rowguard/fruit_count.py)，输出离线报告、编号长图及 CSV | 左侧、右侧、左侧 4K 局部各自统计。可选训练好的 YOLO11n 番茄检测器或本地 ONNX |
 | 估算单果体积和可见果重 | [原帧实测深度、内参和椭球近似](rowguard/fruit_size.py)，分别报告可测和可估重的颗数 | 体积需要相机内参，估重还需要密度或称重样本。缺少依据时留空 |
 
 **下一步验证目标**是用独立实拍标注检查漏计、重复及四色混淆，用卡尺和采收称重检查尺寸与重量误差。当前报告只统计可见且符合条件的果实，不直接推算整排采收产量。详见[验证记录与局限](docs/validation.md)。
@@ -29,6 +29,29 @@ python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-co
 ```
 
 打开 `outputs/demo-count/report.html`，应看到 4 颗合成目标。已有三组配准数据时，按[目录说明](docs/count.zh-CN.md)放置数据，双击 [CountTomatoes.cmd](CountTomatoes.cmd) 或运行 `python count_tomatoes.py`。要从横移序列开始，请看下面的拼接示例。
+
+## 怎样检测果实
+
+默认用 **OpenCV 颜色与形状规则**寻找果心，再从原图分离相邻果实、用深度排除后排，最后跨帧关联和判色。也可以在计数命令后加 `--tomato-acl`，启用训练好的 [YOLO11n 番茄检测器](docs/detectors.md)。首次使用会按固定版本下载并校验约 10.8 MB 的权重。两者都在本机执行。可在报告中查看实际使用的检测器。
+
+```bash
+python -m rowguard.detector_demo --out outputs/detector-demo
+```
+
+这条命令另下载一张公开 RGB 照片，用真实模型画框。查看[实际检测结果](docs/detector-example.jpg)与[照片出处及验证边界](docs/detectors.md)。检测框用来定位果实，是否计入前排还要核对深度和轨迹。
+
+## 从序列到统计报告
+
+以下命令可在干净的仓库中运行。已有相机数据时，把合成 CSV 换成自己的[对齐 RGB-D 帧、水平位移和深度来源](docs/format.md)。相机位移须事先获得。
+
+```bash
+python -m pip install ".[count,scanline]"
+python -m rowguard.scanline_demo --out outputs/camera
+python -m rowguard.prepare outputs/camera/frames.csv --out outputs/strips/left
+python -m rowguard count outputs/strips --groups left --from-strips --near-mm 500 --far-mm 1200 --out outputs/complete
+```
+
+查看 `outputs/complete/rows/left/final/strict.png` 和 `outputs/complete/counts/report.html`。本组合成序列预设 6 串、每串 3 颗，用于检查默认检测器与拼接的衔接。若要用训练权重复现单张照片检测，请使用上方专门的公开实拍演示。
 
 ## 连续五帧 · 原图和完整拼接结果
 
