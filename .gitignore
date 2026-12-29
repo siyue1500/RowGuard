@@ -33,3 +33,5 @@ demo-run/
 !docs/row-showcase.png
 !docs/row-strict.png
 !docs/row-pair.png
+tomato_calibration.json
+counts_*/

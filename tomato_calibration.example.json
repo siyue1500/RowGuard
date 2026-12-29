@@ -1,0 +1,23 @@
+{
+  "left": {
+    "width": 720,
+    "height": 1280,
+    "fx": null,
+    "fy": null,
+    "density_g_cm3": null
+  },
+  "right": {
+    "width": 720,
+    "height": 1280,
+    "fx": null,
+    "fy": null,
+    "density_g_cm3": null
+  },
+  "left_4k": {
+    "width": 2160,
+    "height": 3840,
+    "fx": null,
+    "fy": null,
+    "density_g_cm3": null
+  }
+}

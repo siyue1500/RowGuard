@@ -9,7 +9,7 @@ from .stitch import stitch
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="rowguard", description="Audit or repair registered RGB-D row panoramas."
+        prog="rowguard", description="Stitch RGB-D rows, review contours and count tomatoes across views."
     )
     # scanline 串联光流配准、全局轨迹、接缝重选、深度与形变检查。
     # 学习入口。stitch 从多帧得到长图和候选轨迹，run 读取长图与轨迹，逐条决定改不改。
@@ -41,7 +41,15 @@ def main():
                 action="store_true",
                 help="Report additional two-view candidates without editing them",
             )
+    from .fruit_cli import add_arguments, execute
+
+    add_arguments(
+        sub.add_parser("count", help="Count red, orange, yellow and green tomatoes by camera group")
+    )
     args = parser.parse_args()
+    if args.mode == "count":
+        execute(args, parser)
+        return
     if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
         parser.error("Choose an empty output directory to preserve existing data.")
     if not 0 <= args.near_mm < args.far_mm <= 65535:

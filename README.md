@@ -1,10 +1,34 @@
 # RowGuard RGB-D
 
-**面向温室行扫描的番茄长图拼接、果实轮廓修复与逐轨迹审查**
+**温室番茄行扫描 · 长图拼接、前景分割、四色计数与可见果重估算**
 
-[中文代码课 · 从一颗果实读懂拼接与修复](docs/learning.zh-CN.md) · [运行练习](learn.py)
+相机沿温室的一排番茄横移，同一串果实会出现在多张照片中。RowGuard 的目标是把这些照片拼成一张可追溯的长图，让每颗可见果实在同一组里尽可能只计一次，并能回到原帧检查它的颜色、轮廓和深度。
 
-[English guide](docs/english.md) · [输入与输出格式](docs/format.md) · [验证记录与局限](docs/validation.md)
+**[安装与使用手册](docs/count.zh-CN.md)** · **[技术原理与计算示例](docs/technical.zh-CN.md)** · [输入格式](docs/format.md) · [中文代码课](docs/learning.zh-CN.md) · [English](docs/english.md)
+
+## 项目目标与当前功能
+
+| 目标 | 已实现的方法和输出 | 适用条件与局限 |
+| --- | --- | --- |
+| 保留前排果实轮廓 | 可调毫米范围、多视角深度复核、颜色引导补洞，分别保存严格掩码、预览和深度来源 | 1.2 米是示例上限。补全值有单独标记，不能等同于实测 |
+| 减少拼接断裂、重影和果实变形 | [双向光流、虚拟扫描线、全局轨迹和接缝重选](docs/scanline.md)，在原生像素尺度检查邻果和局部形变 | 需要已对齐的 RGB-D 序列与水平位移。遮挡和视差仍可造成漏检或重复 |
+| 便于存储和复核 | PNG 保存分析结果，JPEG 4:4:4 用于较小的浏览副本，保留逐轨迹决策记录 | JPEG 有损，压缩率随内容变化 |
+| 自动统计红、橙、黄、青果 | [逐帧检测、组内关联、投票判色](rowguard/fruit_count.py)，输出离线报告、编号长图及 CSV | 左侧、右侧、左侧 4K 局部各自统计。可选接入本地番茄 ONNX 模型 |
+| 估算单果体积和可见果重 | [原帧实测深度、内参和椭球近似](rowguard/fruit_size.py)，分别报告可测和可估重的颗数 | 体积需要相机内参，估重还需要密度或称重样本。缺少依据时留空 |
+
+**下一步验证目标**是用独立实拍标注检查漏计、重复及四色混淆，用卡尺和采收称重检查尺寸与重量误差。当前报告只统计可见且符合条件的果实，不直接推算整排采收产量。详见[验证记录与局限](docs/validation.md)。
+
+## 首次运行自动计数
+
+在仓库根目录使用 Python 3.10+。下面的五帧合成示例无需下载照片或权重。
+
+```bash
+python -m pip install ".[count]"
+python -c "from rowguard.demo import fixture; fixture('outputs/demo-source/left/registered')"
+python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-count
+```
+
+打开 `outputs/demo-count/report.html`，应看到 4 颗合成目标。已有三组配准数据时，按[目录说明](docs/count.zh-CN.md)放置数据，双击 [CountTomatoes.cmd](CountTomatoes.cmd) 或运行 `python count_tomatoes.py`。要从横移序列开始，请看下面的拼接示例。
 
 ## 连续五帧 · 原图和完整拼接结果
 
@@ -32,7 +56,7 @@ python -m rowguard scanline example-frames/strip.json --out example-run --far-mm
 
 [查看合成深度缺口的回归测试](docs/learning.zh-CN.md) · [查看四处实拍边缘细节](docs/row-edges.png)
 
-## 快速运行
+## 基础拼接和深度修复练习
 
 建议在新的 Python 3.10+ 虚拟环境中执行。安装命令在仓库根目录运行。
 
@@ -92,9 +116,9 @@ python -m rowguard run input.json --out outputs/repaired --near-mm 500 --far-mm 
 ## 开发与发布
 
 ```bash
-python -m pip install -e ".[scanline]"
+python -m pip install -e ".[count,scanline]"
 python -m docs.render_example
 python -m unittest discover -s tests -v
 ```
 
-使用合成回归测试提交改动。请勿将采集图像、深度文件、私有模型和现场路径提交到仓库。此仓库尚未附带开源许可证。
+[运行代码课](learn.py)可逐步查看一颗果实的处理过程。使用合成回归测试提交改动。请勿将采集图像、深度文件、私有模型和现场路径提交到仓库。此仓库尚未附带开源许可证。

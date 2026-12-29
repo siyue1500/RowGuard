@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rowguard-rgbd"
-version = "0.2.1"
-description = "Audit and repair fruit silhouettes in registered RGB-D row panoramas"
+version = "0.3.0"
+description = "Stitch RGB-D crop rows, review fruit contours and count tomatoes across views"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24,<3", "opencv-python-headless>=4.10,<5"]
 
 [project.optional-dependencies]
+count = ["scipy>=1.10"]
 scanline = ["scipy>=1.10", "numba>=0.59"]
 
 [project.scripts]

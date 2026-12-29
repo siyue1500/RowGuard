@@ -2,6 +2,18 @@
 
 RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. There are no downloaded weights or external services.
 
+## Count tomatoes by camera group
+
+Track visible fruit across overlapping frames, then report red, orange, yellow and green counts separately for the left, right and left 4K groups. The local HTML report links each ID to a source crop and observation records. The built-in detector runs on CPU. An optional local tomato-only ONNX detector can replace its proposals.
+
+```bash
+python -m pip install ".[count]"
+python -c "from rowguard.demo import fixture; fixture('outputs/demo-source/left/registered')"
+python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-count
+```
+
+Open `outputs/demo-count/report.html`. The synthetic scene has four targets. Volume estimation requires calibrated camera intrinsics and measured depth. Estimated mass also requires a density or paired volume and weight samples. Only eligible fruit contribute to the reported weight. Accuracy on field data requires separate validation. See the [Chinese manual](count.zh-CN.md) and [method notes](technical.zh-CN.md).
+
 ## Five-view scanline example
 
 ![Five uncropped views and the complete 1132 by 1280 panorama](row-showcase.png)
