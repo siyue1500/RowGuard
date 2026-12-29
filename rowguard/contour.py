@@ -192,6 +192,12 @@ def fruit_rim(rgb, z, mask, s, band):
         reach = cv.distanceTransform(np.uint8(~wide), cv.DIST_L2, 5)
         gap = cv.distanceTransform(np.uint8(~(mask & flesh)), cv.DIST_L2, 5)
         supported &= (gap <= 3 * s) | (reach <= 23 * s)
+        # 远处的暗果有时紧贴亮果。只在靠近同色亮前景时允许暗色过渡，
+        # 避免仅凭颜色连通就把远处的一整块反光带回来。
+        lit = mask & bright & tone
+        margin = cv.distanceTransform(np.uint8(~lit), cv.DIST_L2, 5)
+        faint = (r > 1.45 * g) & (r < 104) & (margin > 4 * s)
+        supported &= ~(faint & (z > band.far + 100))
         take = connected & body & supported & ~mask & (answer == 0)
         answer[take] = ref[take]
     return answer

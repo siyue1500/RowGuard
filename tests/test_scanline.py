@@ -216,3 +216,15 @@ class TestFruitRim(unittest.TestCase):
         z[:, 45:56] = 2100
         self.assertFalse(fruit_rim(im, z, L3.mask(z), 1, L3).any())
         self.assertFalse(fruit_rim(im, z, L3.mask(z), 1, Band(900, 1200)).any())
+
+    def test_dim_distant_fruit_touching_lit_rim(self):
+        from rowguard.contour import fruit_rim
+
+        im = np.zeros((90, 100, 3), np.uint8)
+        cv.circle(im, (40, 45), 17, (8, 18, 205), -1)
+        cv.circle(im, (61, 45), 9, (5, 16, 78), -1)
+        z = np.full(im.shape[:2], 1495, np.uint16)
+        cv.circle(z, (40, 45), 14, 850, -1)
+        repair = fruit_rim(im, z, L3.mask(z), 1, L3)
+        self.assertEqual(repair[45, 24], 850)
+        self.assertEqual(repair[45, 62], 0)
