@@ -30,13 +30,16 @@ def compensate(j):
     return 0.93 * (vt.T * np.clip(1 / s - 1, -0.32, 0.32)) @ vt
 
 
-def measure(p, field=None):
+def measure(p, field=None, move=0):
     with np.load(p) as data:
         x, y, r, g, h, f = map(int, data["xy"])
         j = np.stack([gradient(data[key]) for key in ("mx", "my")], axis=2)
         v, u = np.ogrid[: len(j), : j.shape[1]]
         b, a = np.where((v - y) ** 2 + (u - x) ** 2 < (0.65 * r) ** 2)
-        reliable = float(data["alike"][b, a].mean())
+        alike = data["alike"]
+        reliable = float(alike[b, a].mean())
+        sensor_xy = [float(data[key][y, x]) for key in ("mx", "my")]
+        room = min(x, j.shape[1] - 1 - x) - 0.65 * r - 2
     core = j[b, a]
     before = scales(core)
     record = dict(
@@ -51,10 +54,13 @@ def measure(p, field=None):
         before=before[2],
     )
     if field is None:
+        record.update(sensor_xy=sensor_xy, room=room)
         support = ((a >= 1) & (a < j.shape[1] - 2) & (b >= 1) & (b < len(j) - 2)).mean()
         use = support >= 0.96 and reliable > 0.98 and before[2] >= 1.12
         return record, compensate(core) if use else np.zeros((2, 2), np.float32)
     slab = field[h - y : h - y + len(j), g - x : g - x + j.shape[1]]
+    # 改动后在移动过的果心复测；图像和深度使用相同的逆映射。
+    a = a + move
     shift = slab[b, a]
     sample = shift + np.stack([a, b], axis=-1).astype("f")
     good = (
@@ -63,6 +69,8 @@ def measure(p, field=None):
         & (sample[:, 1] >= 1)
         & (sample[:, 1] < len(j) - 2)
     )
+    if move:
+        good &= cv.remap(np.uint8(alike), sample[:, None, :], None, cv.INTER_NEAREST)[:, 0] > 0
     # Only compare locations with source derivatives available on both passes.
     if not good.any():
         return dict(
@@ -86,24 +94,84 @@ def measure(p, field=None):
     return record
 
 
-def displacement(shape, proposals):
+def pair_offsets(proposals, tracks, partners=None):
+    """Share the recovery of lost horizontal separation across two close fruit."""
+    # 单独扩大一颗果实会挤压相邻果实。只用同一张相机照片、近似等深且
+    # 有多个视角共同支持的果对。目标是还原照片间距，不假设果实一定是圆形。
+    lookup = {t["id"]: t for t in tracks}
+    choices = []
+    for i, (a, ma) in enumerate(proposals):
+        if not ma.any() or a["id"] not in lookup:
+            continue
+        for b, mb in proposals[i + 1 :]:
+            if not mb.any() or a["frame"] != b["frame"] or b["id"] not in lookup:
+                continue
+            dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+            r = a["r"] + b["r"]
+            if abs(dy) > 0.72 * r or not 0.75 * r < abs(dx) < 1.55 * r:
+                continue
+            u, v = np.subtract(b["sensor_xy"], a["sensor_xy"])
+            if not 1.12 < u / dx < 1.6 or abs(v - dy) > 0.16 * r:
+                continue
+            left, right = [{o["i"]: o for o in lookup[t["id"]]["obs"]} for t in [a, b]]
+            votes = [
+                right[k]["x"] - left[k]["x"]
+                for k in left.keys() & right.keys()
+                if abs(right[k]["z"] - left[k]["z"]) < 70
+                and abs(right[k]["y"] - left[k]["y"] - dy) < 0.30 * r
+            ]
+            if len(votes) < 3 or abs(np.median(votes) - u) > 0.25 * r:
+                continue
+            shift = round(0.5 * (u - dx))
+            if abs(shift) > min(0.46 * min(a["r"], b["r"]), a["room"], b["room"]):
+                continue
+            choices.append((abs(shift), a, b, shift))
+    result = {}
+    others = [
+        (t["id"], t["x"], t["y"], np.median([o["r"] for o in t["obs"]]))
+        for t in tracks
+        if t.get("stable", False)
+    ]
+    for _, a, b, shift in sorted(choices, key=lambda row: -row[0]):
+        if a["id"] in result or b["id"] in result:
+            continue
+        # 以已获准的其他果对的新中心检查冲突，同时检查回退时的原位置。
+        if any(
+            np.hypot(x + delta - cx, y - cy) < 0.90 * (rad + rr)
+            for cx, cy, rad in ((a["x"] - shift, a["y"], a["r"]), (b["x"] + shift, b["y"], b["r"]))
+            for key, x, y, rr in others
+            if key not in (a["id"], b["id"])
+            for delta in ({0, result[key]} if key in result else (0,))
+        ):
+            continue
+        if partners is not None:
+            partners[a["id"]] = b["id"]
+            partners[b["id"]] = a["id"]
+        result[a["id"]] = -shift
+        result[b["id"]] = shift
+    return result
+
+
+def displacement(shape, proposals, offsets=None):
     field = np.zeros((*shape, 2), "f")
     weight = np.zeros(shape, "f")
     for row, m in proposals:
         x, y, r = [row[key] for key in ("x", "y", "r")]
-        pad = 3 * r
+        move = (offsets or {}).get(row["id"], 0)
+        x += move
+        pad = 4 * r if move else 3 * r
         l, t = max(0, x - pad), max(0, y - pad)
         roi = np.s_[t : y + pad + 1, l : x + pad + 1]
         v, u = np.ogrid[t : min(shape[0], y + pad + 1), l : min(shape[1], x + pad + 1)]
         dx, dy = (u - x).astype("f"), (v - y).astype("f")
         d = np.hypot(dx, dy) / r
         # Smooth compact supports. Already good neighbours are zero-motion anchors.
-        q = np.clip((d - 0.73) / 1.95, 0, 1)
+        q = np.clip((d - 1.06) / 2.64, 0, 1) if move else np.clip((d - 0.73) / 1.95, 0, 1)
         alpha = (1 - q * q * (3 - 2 * q)) ** 2
         alpha *= 1 + 3 * np.maximum(1 - d * d, 0) ** 2
         weight[roi] += alpha
         for c in range(2):
-            field[roi][:, :, c] += alpha * (m[c, 0] * dx + m[c, 1] * dy)
+            field[roi][:, :, c] += alpha * (m[c, 0] * dx + m[c, 1] * dy - (move if c == 0 else 0))
     field /= np.maximum(1, weight)[:, :, None]
     return field
 
@@ -156,23 +224,62 @@ def warp(a, maps, method):
     return result
 
 
-def fit(shape, files):
+def fit(shape, files, tracks=()):
     # 对位置可信的果心补偿方向拉伸。邻近果实参与加权，避免单独拉伸破坏邻果。
     props = [measure(p) for p in files]
-    for attempt in range(6):
-        field = displacement(shape, props)
+    partners = {}
+    offsets = pair_offsets(props, tracks, partners)
+    # 每对一起保留或撤销，失败位置不影响远处已通过检查的果对。
+    initial = {row["id"]: m.copy() for row, m in props}
+
+    def rollback(keys):
+        for key in keys:
+            offsets.pop(key, None)
+            offsets.pop(partners[key], None)
+        for row, m in props:
+            m[:] = initial[row["id"]]
+
+    bad = []
+    for attempt in range(9):
+        field = displacement(shape, props, offsets)
         bounds = check_field(field)
+        if offsets and (bounds[0] < 0.4 or bounds[1] > 2.4):
+            failed = []
+            for row, _ in props:
+                key = row["id"]
+                if key not in offsets:
+                    continue
+                cx, cy = row["x"] + offsets[key], row["y"]
+                r = row["r"] * 4
+                low, high, _ = check_field(
+                    field[max(0, cy - r) : cy + r + 1, max(0, cx - r) : cx + r + 1]
+                )
+                if low < 0.4 or high > 2.4:
+                    failed.append(key)
+            rollback(failed or list(offsets))
+            del field
+            continue
         if bounds[0] < 0.4:
             field *= 0.78
             bounds = check_field(field)
         if bounds[0] <= 0.25:
             return np.zeros_like(field), []
-        rows = [measure(p, field) for p in files]
+        rows = [measure(p, field, offsets.get(p.stem, 0)) for p in files]
         bad = [
             r
             for r in rows
             if r["after"] > r["before"] + 0.02 or (r["valid"] < 0.96 and r["peak"] > 0.05)
         ]
+        # 中心应反投影回原果心，不能只检查局部形状。
+        for r in rows:
+            key = r["id"]
+            if key in offsets:
+                dx = offsets[key]
+                v = field[r["y"], r["x"] + dx]
+                residual = float(np.hypot(dx + v[0], v[1]))
+                r["centre_error"] = round(residual, 3)
+                if residual > 0.08 * r["r"] and r not in bad:
+                    bad.append(r)
         print(
             "geometry",
             attempt,
@@ -187,6 +294,23 @@ def fit(shape, files):
         )
         if not bad:
             break
+        failed = [
+            row["id"]
+            for row, _ in props
+            if row["id"] in offsets
+            and any(
+                np.hypot(
+                    row["x"] + offsets[row["id"]] - a["x"] - offsets.get(a["id"], 0),
+                    row["y"] - a["y"],
+                )
+                < 3.7 * row["r"] + 0.7 * a["r"]
+                for a in bad
+            )
+        ]
+        if failed:
+            rollback(failed if attempt < 3 else list(offsets))
+            del field
+            continue
         for row, m in props:
             if any(
                 np.hypot(row["x"] - a["x"], row["y"] - a["y"]) < 2.7 * row["r"] + 0.7 * a["r"]
@@ -194,17 +318,20 @@ def fit(shape, files):
             ):
                 m *= 0.5 if attempt < 3 else 0
         del field
-    for r, (_, m) in zip(rows, props):
-        r["target"] = int(m.any())
-
     if bad:
         return np.zeros((*shape, 2), dtype="f"), []
+    for r, (_, m) in zip(rows, props):
+        r["target"] = int(m.any())
+        if r["id"] in offsets:
+            r["shift_x"] = offsets[r["id"]]
+            r["partner"] = partners[r["id"]]
+
     return field, rows
 
 
 def restore_geometry(out, tracks, color, z, src, mask, visual):
     mapped = [t for t in tracks if "map" in t]
-    field, rows = fit(z.shape, [out / t["map"] for t in mapped])
+    field, rows = fit(z.shape, [out / t["map"] for t in mapped], tracks)
     metrics = {row["id"]: row for row in rows}
     for t in mapped:
         with np.load(out / t["map"], allow_pickle=False) as data:
@@ -215,6 +342,9 @@ def restore_geometry(out, tracks, color, z, src, mask, visual):
         base = (
             np.stack((xx, yy), axis=2) + field[h - y : h - y + len(yy), g - x : g - x + xx.shape[1]]
         )
+        dx = metrics.get(t["id"], {}).get("shift_x", 0)
+        t["x"] += dx
+        x += dx
         np.savez(out / t["map"], cam=cam, base=base, confidence=conf, center=[x, y])
         if t["id"] in metrics:
             t["ratio"] = metrics[t["id"]]["after"]

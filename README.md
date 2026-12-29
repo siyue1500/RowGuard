@@ -6,17 +6,21 @@
 
 [English guide](docs/english.md) · [输入与输出格式](docs/format.md) · [验证记录与局限](docs/validation.md)
 
-RowGuard 在重叠的 RGB-D 视图中追踪果实，检查接缝、局部拉伸和深度空洞。可靠时从同一张照片取回果实区域，或从其他视角投影边缘深度。无法消除歧义时保留原图，在 CSV 中给出原因。基础入口使用 NumPy 和 OpenCV，扫描线流程另需 SciPy 和 Numba。两者都能在 CPU 上运行，无需训练、网络服务或模型权重。
+## 连续五帧 · 原图和完整拼接结果
 
-## 实拍演示 · 连续五帧拼接
+上排是第 129 至 125 帧的完整视野。下方保留拼接图全部 1132 × 1280 像素。每移动一次增加 103 列，重叠区域只占一份宽度。
 
-![上方为五个实拍视图，下方为扫描线拼接预览的上部](docs/row-showcase.png)
+![五张未裁切的相机视图与全高拼接图](docs/row-showcase.png)
 
-[完整预览](docs/row-five.png) · [1.2 米严格前景](docs/row-strict.png) · [与基础版及旧版整排对比](docs/row-comparison.png) · [五帧流程逐步说明](docs/scanline.md)
+[原尺寸预览](docs/row-five.png) · [1.2 米严格前景](docs/row-strict.png) · [基础版与旧整排对比](docs/row-comparison.png) · [算法与实拍复核](docs/scanline.md)
 
-v0.2.0 的 `scanline` 使用光流配准、全局轨迹、接缝重选与局部保形。下图由左至右为配准彩色图、改动前的五帧预览和新预览。冲突像素只进入预览。定量分析请结合严格掩码与深度来源。
+### 靠近斜茎的黄果为什么会变窄
 
-![黄果、青果和低垂果串的边缘对比](docs/row-edges.png)
+![第 128 帧、原拼接与联合保形的同倍率局部对比](docs/row-pair.png)
+
+原来只识别到右边的橙果，单独校正它会进一步挤窄左边的黄果。现在增加了黄果检测，并用多个视角核对同一对果实的间距。第 128 帧里两颗果心的横向间距为 47 像素，旧图为 34 像素，联合校正后为 46 像素。这个数字只描述图中这对果实。
+
+`scanline` 包含光流配准、全局轨迹、接缝重选、深度复核与局部保形。处理只使用照片、深度和相机位移，不需要神经网络或模型权重。预览包含深度冲突区域，做定量分析请使用严格掩码及来源图。
 
 在仓库根目录用合成数据走通这条流程。实拍图用于展示，仓库不含原始数据集。
 
@@ -26,11 +30,7 @@ python -m rowguard.scanline_demo --out example-frames
 python -m rowguard scanline example-frames/strip.json --out example-run --far-mm 1200
 ```
 
-## 基础版合成测试
-
-![合成回归测试。左图为错误深度导致的黑色缺口，中间标出投影的 49 个像素，右图为修复结果](docs/synthetic.png)
-
-上图来自随包生成的合成测试。每一块颜色都能回溯到输入像素。真实果实受反光、遮挡和视差影响，具体效果需逐场景验证。
+[查看合成深度缺口的回归测试](docs/learning.zh-CN.md) · [查看四处实拍边缘细节](docs/row-edges.png)
 
 ## 快速运行
 

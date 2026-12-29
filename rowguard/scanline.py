@@ -74,6 +74,17 @@ def registration(file, out, near=0, far=1200):
         or size[0] > 1280 * s
     ):
         raise ValueError("Use 720-wide registered views, 900..1280 rows, multiplied by scale")
+    align = cfg.get("alignment_height", height)
+    if type(align) is not int or not max(900 * s, height - 128 * s) <= align <= height or align % s:
+        raise ValueError("Invalid alignment height or footer exceeds 128 reference lines")
+    ink = cfg.get("footer_bgr")
+    if ink is not None and (
+        align == height
+        or not isinstance(ink, list)
+        or len(ink) != 3
+        or not all(type(v) is int and 0 <= v <= 255 for v in ink)
+    ):
+        raise ValueError("footer_bgr needs a footer and exactly three 8-bit values")
     del first
 
     @lru_cache(maxsize=3)
@@ -90,7 +101,7 @@ def registration(file, out, near=0, far=1200):
     (out / "maps").mkdir()
 
     def layers(i):
-        im, z, src = load(i)
+        im, z, src = (a[:align] for a in load(i))
         mask = np.uint8(band.mask(z)) * 255
         return im, np.where(src == 1, mask, 0).astype("uint8"), mask, z, cv.merge([mask] * 4), src
 
@@ -99,8 +110,15 @@ def registration(file, out, near=0, far=1200):
     z = np.empty(shape, "uint16")
     src = np.empty(shape, "uint8")
     mid = 360 * s
+    # 相机写在像素上的字没有真实颜色。仅在显式指定的行和颜色上标记缺失。
+    footer = np.zeros((height - align, shape[1]), np.uint8)
+
+    def missing(im):
+        return cv.inRange(im[align:], tuple(ink), tuple(ink))
 
     def endcap(i, sl):
+        if ink is not None:
+            footer[:, sl] = missing(load(i)[0])[:, sl]
         for dst, plane in zip((rgb, z, src), load(i)):
             dst[:, sl] = plane[:, sl]
 
@@ -142,7 +160,7 @@ def registration(file, out, near=0, far=1200):
                 local_pairs=items,
                 total_changed_rows=int(np.count_nonzero(abs(result - d["path"]) > 0.5)),
             )
-            current.update(maps=maps, pair=pair)
+            current.update(maps=maps, pair=pair, cut=float(result[-1]))
             for t in tracks:
                 if t.get("frames") != [i, j] or t.get("after") != "whole":
                     continue
@@ -170,7 +188,39 @@ def registration(file, out, near=0, far=1200):
         if len(spans_cache) > 2:
             spans_cache.pop(0)
         region = np.s_[:, x * s : (x + w) * s]
-        rgb[region], z[region], src[region] = color, dep, source
+        core = np.s_[:align, region[1]]
+        rgb[core], z[core], src[core] = color, dep, source
+        if align < height:
+            # 原照片底部叠有相机文字时，避免用文字计算整幅光流和接缝。
+            # 延续最后一行的横向映射和视角归属，按原行号采样真实底部，保留所有行。
+            bottom = np.s_[align:, region[1]]
+            left = np.arange(w * s) + 0.5 < current["cut"] * s
+            cols = np.stack([m[0][-1] for m in current["maps"]])
+            mx = np.broadcast_to(np.where(left, cols[0], cols[1]), (height - align, w * s)).copy()
+            my = np.broadcast_to(np.arange(height - align, dtype="f")[:, None], mx.shape).copy()
+            if ink is not None:
+                dest = footer[:, region[1]]
+                for select, im in ((left, load(i)[0]), (~left, load(j)[0])):
+                    if select.any():
+                        holes = missing(im)
+                        dest[:, select] = cv.remap(
+                            holes, mx[:, select], my[:, select], cv.INTER_NEAREST
+                        )
+            for layer, a, b, method in zip(
+                (rgb, z, src),
+                load(i),
+                load(j),
+                (cv.INTER_CUBIC, cv.INTER_NEAREST, cv.INTER_NEAREST),
+            ):
+                for select, im in ((left, a), (~left, b)):
+                    if select.any():
+                        layer[bottom][:, select] = cv.remap(
+                            im[align:],
+                            mx[:, select],
+                            my[:, select],
+                            method,
+                            borderMode=cv.BORDER_REPLICATE,
+                        )
 
     def save_maps(tile):
         for t, sl, cam, view, center, r in tile["patches"]:
@@ -226,6 +276,10 @@ def registration(file, out, near=0, far=1200):
     load.cache_clear()
     write(out / "disparity.png", votes)
     write(out / "panorama.png", rgb)
+    if ink is not None:
+        holes = footer > 0
+        write(out / "footer_overlay.png", footer)
+        rgb[align:][holes] = 0
     color = clarity(rgb, s)
     mask = band.mask(z)
     filtered = color.copy()
@@ -233,6 +287,9 @@ def registration(file, out, near=0, far=1200):
     mask &= ~isolate(s, filtered, z, band)
     del filtered
     mask, visual, _ = finish(rgb, z, src, mask, s, band)
+    if ink is not None:
+        mask[align:][holes] = False
+        visual[align:][holes] = False
     color, z, src, mask, visual, rows = restore_geometry(out, tracks, color, z, src, mask, visual)
     save_json(out / "geometry.json", rows)
     color[visual == 0] = 0

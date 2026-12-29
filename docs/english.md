@@ -4,9 +4,9 @@ RowGuard joins rectified, horizontally translated RGB-D views and audits fruit t
 
 ## Five-view scanline example
 
-![Five real views and the upper part of the panorama](row-showcase.png)
+![Five uncropped views and the complete 1132 by 1280 panorama](row-showcase.png)
 
-[Full preview](row-five.png) · [Depth-limited foreground](row-strict.png) · [Rim comparison](row-edges.png) · [Pipeline and camera assumptions](scanline.md)
+[Full preview](row-five.png) · [Depth-limited foreground](row-strict.png) · [Joint geometry comparison](row-pair.png) · [Rim comparison](row-edges.png) · [Pipeline and camera assumptions](scanline.md)
 
 Install the SciPy and Numba extras with `python -m pip install ".[scanline]"`. Run `python -m rowguard.scanline_demo --out example-frames` and `python -m rowguard scanline example-frames/strip.json --out example-run` to process synthetic frames. The scanline path adds optical flow, global association and seam rerouting. The preview includes disputed pixels for inspection. Use the strict mask together with the depth provenance map for analysis.
 

@@ -98,6 +98,45 @@ def consistent(a, b, x, y, u, v):
     return True
 
 
+def warm_centres(im, z, band):
+    """Supplement the combined foliage/fruit mask using colour-specific peaks."""
+    # 叶片、绿茎与黄果在原来的前景掩码里可能连成一片，距离峰值偏向枝条。
+    # 在黄色区域再求一次距离变换，允许反光区存在。只补充有深度支持的果心。
+    b, g, r = cv.split(im)
+    flesh = (r > 122) & (g > 0.61 * r) & (g < 0.97 * r) & (b < 0.8 * g)
+    flesh |= (r > 170) & (g > 0.68 * r) & (g < 0.97 * r) & (b < 0.96 * g)
+    body = cv.morphologyEx(
+        np.uint8(flesh), cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_ELLIPSE, (5, 5))
+    )
+    dt = cv.distanceTransform(body, cv.DIST_L2, 5)
+    ys, xs = np.nonzero((dt == cv.dilate(dt, np.ones((15, 15), np.uint8))) & (dt >= 9))
+    out = []
+    for i in np.argsort(-dt[ys, xs]):
+        x, y = int(xs[i]), int(ys[i])
+        r = min(18, int(round(dt[y, x])))
+        if min(x, y, im.shape[1] - 1 - x, len(im) - 1 - y) < 23:
+            continue
+        if any(np.hypot(x - u, y - v) < max(r, rad) for u, v, rad, *_ in out):
+            continue
+        roi = np.s_[y - r : y + r + 1, x - r : x + r + 1]
+        valid = band.mask(z[roi], 30) & (body[roi] > 0)
+        if valid.mean() < 0.5:
+            continue
+        dep = float(np.median(z[roi][valid]))
+        if np.mean(abs(z[roi][valid].astype("f") - dep) < 65) < 0.75:
+            continue
+        out.append((x, y, r, dep, np.median(im[roi].reshape(-1, 3), axis=0)))
+    return out
+
+
+def centres(im, z, band):
+    main = cores(im, z, band)
+    for x, y, r, d, col in warm_centres(im, z, band):
+        if not any(np.hypot(u - x, v - y) < 0.9 * max(r, other) for u, v, other, *_ in main):
+            main.append((x, y, r, d, col))
+    return main
+
+
 def detect(seq, pos, band, s):
     nodes = []
     edges = []
@@ -109,7 +148,7 @@ def detect(seq, pos, band, s):
             src = src[s // 2 :: s, s // 2 :: s]
         now = []
         gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
-        for x, y, r, dep, col in cores(im, z, band):
+        for x, y, r, dep, col in centres(im, z, band):
             if not 23 <= x < 697 or y < 23:
                 continue
             roi = np.s_[y - 22 : y + 23, x - 22 : x + 23]

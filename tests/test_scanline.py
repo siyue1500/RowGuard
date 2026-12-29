@@ -228,3 +228,162 @@ class TestFruitRim(unittest.TestCase):
         repair = fruit_rim(im, z, L3.mask(z), 1, L3)
         self.assertEqual(repair[45, 24], 850)
         self.assertEqual(repair[45, 62], 0)
+
+
+class TestJointGeometry(unittest.TestCase):
+    def test_warm_peak_in_greenery(self):
+        from rowguard.tracks import warm_centres
+
+        im = np.zeros((120, 130, 3), np.uint8)
+        cv.line(im, (88, 0), (20, 116), (79, 194, 134), 18)
+        cv.circle(im, (57, 65), 16, (28, 153, 191), -1)
+        cv.circle(im, (60, 65), 3, (176, 207, 235), -1)
+        depth = np.full(im.shape[:2], 635, np.uint16)
+        peaks = warm_centres(im, depth, L3)
+        self.assertEqual(len(peaks), 1)
+        self.assertLess(np.hypot(peaks[0][0] - 57, peaks[0][1] - 65), 3)
+        self.assertFalse(warm_centres(im, depth, Band(750, 1200)))
+
+    @staticmethod
+    def obs(label, x, camera_x, z=650, views=4):
+        return dict(
+            id=label,
+            x=x,
+            y=70,
+            stable=True,
+            obs=[dict(x=camera_x + i * 104, y=70, i=i, r=15, z=z) for i in range(views)],
+        )
+
+    def test_pair_rejects_weak_evidence(self):
+        from rowguard.shape import pair_offsets
+
+        m = np.eye(2, dtype=np.float32) * -0.2
+        props = [
+            (dict(id=k, x=x, y=70, r=15, frame=0, sensor_xy=[cx, 70], room=25), m)
+            for k, x, cx in [("a", 70, 180), ("b", 102, 222)]
+        ]
+        good = [self.obs("a", 70, 180), self.obs("b", 102, 222)]
+        self.assertEqual(pair_offsets(props, good), {"a": -5, "b": 5})
+        for b in [
+            self.obs("b", 102, 222, z=900),
+            self.obs("b", 102, 222, views=2),
+            self.obs("b", 102, 200),
+        ]:
+            self.assertFalse(pair_offsets(props, [good[0], b]))
+        self.assertFalse(pair_offsets(props, good + [self.obs("third", 130, 240)]))
+        props[1][0]["frame"] = 1
+        self.assertFalse(pair_offsets(props, good))
+
+    def test_remeasure_at_new_centres(self):
+        from rowguard.shape import fit, check_field
+
+        # Two distorted cores in a known shared camera, with no hand-defined output shape.
+        tracks = [self.obs("a", 70, 180), self.obs("b", 102, 222)]
+        with TemporaryDirectory() as folder:
+            files = []
+            yy, xx = np.indices((95, 95), dtype=np.float32)
+            for t in tracks:
+                p = Path(folder) / (t["id"] + ".npz")
+                np.savez(
+                    p,
+                    mx=t["obs"][0]["x"] + (xx - 47) * 1.3125,
+                    my=yy + 23,
+                    xy=[47, 47, 15, t["x"], 70, 0],
+                    alike=np.ones_like(xx, dtype=bool),
+                )
+                files.append(p)
+            field, rows = fit((155, 190), files, tracks)
+            self.assertGreater(check_field(field)[0], 0.4)
+            self.assertEqual([r.get("shift_x") for r in rows], [-5, 5])
+            for r in rows:
+                self.assertLess(r["after"], 1.1)
+                self.assertAlmostEqual(r["valid"], 1)
+                x = r["x"] + r["shift_x"]
+                self.assertLess(abs(x + field[70, x, 0] - r["x"]), 0.6)
+
+    def test_overlay_is_excluded_only_in_footer(self):
+        from rowguard.io_utils import write
+        from rowguard.scanline import registration
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = fixture(root / "inputs")
+            cfg = json.loads(path.read_text())
+            cfg.update(alignment_height=900, height=944, footer_bgr=[150, 0, 0])
+            for f in cfg["frames"]:
+                for name in ["rgb", "depth", "source"]:
+                    dest = path.parent / f[name]
+                    img = read(dest)
+                    new = cv.copyMakeBorder(img, 0, 44, 0, 0, cv.BORDER_REPLICATE)
+                    if name == "rgb":
+                        new[900:] = (48, 72, 60)
+                        new[919:923] = (150, 0, 0)
+                        new[770, 44] = (150, 0, 0)
+                    if name == "depth":
+                        new[900:] = 804
+                        new[770, 44] = 804
+                    write(dest, new)
+            path.write_text(json.dumps(cfg))
+            reg = root / "out"
+            registration(path, reg)
+            mask = read(reg / "mask.png")
+            self.assertEqual(mask.shape, (944, 1040))
+            self.assertFalse(mask[919:923].any())
+            self.assertTrue(mask[943].all())
+            self.assertTrue(mask[770, 44])
+            cfg["alignment_height"] = 959
+            path.write_text(json.dumps(cfg))
+            with self.assertRaisesRegex(ValueError, "height"):
+                registration(path, root / "bad")
+
+    def test_moving_pairs_do_not_collide(self):
+        from rowguard.shape import pair_offsets
+
+        m = np.eye(2, dtype=np.float32) * -0.2
+        # Individually safe at their initial centres. Moving both would put
+        # the central two fruit only 24 pixels apart with combined radius 30.
+        props = []
+        tracks = []
+        for i, (x, cx) in enumerate([(70, 180), (102, 222), (136, 260), (168, 302)]):
+            label = str(i)
+            tracks.append(self.obs(label, x, cx))
+            props.append(
+                (dict(id=label, x=x, y=70, r=15, frame=i // 2, sensor_xy=[cx, 70], room=25), m)
+            )
+        partners = {}
+        offsets = pair_offsets(props, tracks, partners)
+        self.assertEqual(offsets, {"0": -5, "1": 5})
+        self.assertEqual(partners, {"0": "1", "1": "0"})
+
+    def test_bad_overlap_keeps_distant_pair(self):
+        from rowguard.shape import fit
+
+        tracks = []
+        with TemporaryDirectory() as folder:
+            files = []
+            yy, xx = np.indices((95, 95), dtype=np.float32)
+            for i, (x, cx) in enumerate([(70, 180), (102, 222), (276, 180), (308, 222)]):
+                label = str(i)
+                t = self.obs(label, x, cx)
+                tracks.append(t)
+                p = Path(folder) / (label + ".npz")
+                np.savez(
+                    p,
+                    mx=cx + (xx - 47) * 1.3125,
+                    my=yy + 23,
+                    xy=[47, 47, 15, x, 70, i // 2],
+                    alike=np.ones_like(xx, dtype=bool),
+                )
+                files.append(p)
+            from unittest.mock import patch
+            from rowguard.shape import measure
+
+            def inspect_map(path, field=None, move=0):
+                result = measure(path, field, move)
+                if path.stem == "0" and move:
+                    result.update(valid=0.5)
+                return result
+
+            with patch("rowguard.shape.measure", inspect_map):
+                _, rows = fit((150, 380), files, tracks)
+            self.assertEqual([r.get("shift_x", 0) for r in rows], [0, 0, -5, 5])
