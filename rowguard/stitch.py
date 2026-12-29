@@ -72,7 +72,7 @@ def route(left, right, z1, z2, near, far):
 
 def associate(detections):
     """Link adjacent detections with mutual nearest, unambiguous matches."""
-    # 公开版按空间顺序连接相邻视图。没有跨过漏检帧的边，也没有全序列最小费用匹配。
+    # 基础 stitch 按空间顺序连接相邻视图。没有跨过漏检帧的边，也没有全序列最小费用匹配。
     active = []
     ended = []
     for cur in detections:

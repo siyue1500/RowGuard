@@ -25,3 +25,10 @@ demo-run/
 .vscode/
 .idea/
 !docs/synthetic.png
+!docs/row-baseline.png
+!docs/row-comparison.png
+!docs/row-context.png
+!docs/row-edges.png
+!docs/row-five.png
+!docs/row-showcase.png
+!docs/row-strict.png

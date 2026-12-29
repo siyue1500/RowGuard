@@ -2,6 +2,14 @@
 
 RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. There are no downloaded weights or external services.
 
+## Five-view scanline example
+
+![Five real views and the upper part of the panorama](row-showcase.png)
+
+[Full preview](row-five.png) · [Depth-limited foreground](row-strict.png) · [Rim comparison](row-edges.png) · [Pipeline and camera assumptions](scanline.md)
+
+Install the SciPy and Numba extras with `python -m pip install ".[scanline]"`. Run `python -m rowguard.scanline_demo --out example-frames` and `python -m rowguard scanline example-frames/strip.json --out example-run` to process synthetic frames. The scanline path adds optical flow, global association and seam rerouting. The preview includes disputed pixels for inspection. Use the strict mask together with the depth provenance map for analysis.
+
 ## Try it
 
 ```bash
@@ -27,4 +35,4 @@ Use a new output folder per run. The depth band is inclusive. Strict output can 
 
 For an existing panorama, see `demo-run/fixture/input.json` and the [schema with examples](format.md). The optional calibrated pipeline uses an inverse coordinate field to detect anisotropic resampling. The baseline stitcher uses integer translations and a minimum-cost seam. It does not create a dense camera map. Two-view supplemental candidates are review-only. The detector is intended for small, bright, compact fruit under inspection lighting. Similar-looking fruit, long occlusions, camera rotations, and large parallax need manual review. The output does not certify one-to-one fruit counts.
 
-See the [validation notes](validation.md) for test scope and remaining risks. The repository includes only a synthetic fixture generator. No redistribution license has been selected.
+See the [validation notes](validation.md) for test scope and remaining risks. The raw greenhouse sequence is private. No redistribution license has been selected.

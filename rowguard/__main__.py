@@ -11,11 +11,13 @@ def main():
     parser = argparse.ArgumentParser(
         prog="rowguard", description="Audit or repair registered RGB-D row panoramas."
     )
+    # scanline 串联光流配准、全局轨迹、接缝重选、深度与形变检查。
     # 学习入口。stitch 从多帧得到长图和候选轨迹，run 读取长图与轨迹，逐条决定改不改。
     sub = parser.add_subparsers(dest="mode", required=True)
     for name, description in [
         ("demo", "Create and repair a synthetic example"),
         ("stitch", "Join rectified frames using known horizontal offsets"),
+        ("scanline", "Register a row with optical flow, global tracks and protected seams"),
         ("run", "Audit and repair a panorama"),
     ]:
         p = sub.add_parser(name, help=description)
@@ -25,7 +27,7 @@ def main():
         # 深度范围用毫米。保留 0.5 到 1.2 米时传 500 和 1200。默认下限 0 仍排除无效深度 0。
         p.add_argument("--near-mm", type=int, default=0)
         p.add_argument("--far-mm", type=int, default=1200)
-        if name == "run":
+        if name in ("run", "scanline"):
             # 这是变形程度的无量纲比值，只在有可信映射时参与几何判断。它和相机距离是两回事。
             p.add_argument(
                 "--threshold",
@@ -33,6 +35,7 @@ def main():
                 default=1.12,
                 help="Directional scale ratio for calibrated native sampling",
             )
+        if name == "run":
             p.add_argument(
                 "--detect",
                 action="store_true",
@@ -49,6 +52,14 @@ def main():
         file = fixture(args.out / "fixture")
         run(file, args.out / "repaired", args.near_mm, args.far_mm)
         stitch(file.parent / "strip.json", args.out / "stitched", args.near_mm, args.far_mm)
+    elif args.mode == "scanline":
+        try:
+            from .scanline import scanline
+        except ModuleNotFoundError as exc:
+            if exc.name not in ("numba", "scipy"):
+                raise
+            parser.error('Install the research dependencies with pip install ".[scanline]"')
+        scanline(args.manifest, args.out, args.near_mm, args.far_mm, args.threshold)
     elif args.mode == "stitch":
         result = stitch(args.manifest, args.out, args.near_mm, args.far_mm)
         print(f"Saved {len(result['tracks'])} candidate tracks to {args.out/'input.json'}")

@@ -6,7 +6,27 @@
 
 [English guide](docs/english.md) · [输入与输出格式](docs/format.md) · [验证记录与局限](docs/validation.md)
 
-RowGuard 在重叠的 RGB-D 视图中追踪果实，检查接缝、局部拉伸和深度空洞。可靠时从同一张照片取回果实区域，或从其他视角投影边缘深度。无法消除歧义时保留原图，在 CSV 中给出原因。仅依赖 NumPy 和 OpenCV，CPU 可运行，无需训练、网络服务或模型权重。
+RowGuard 在重叠的 RGB-D 视图中追踪果实，检查接缝、局部拉伸和深度空洞。可靠时从同一张照片取回果实区域，或从其他视角投影边缘深度。无法消除歧义时保留原图，在 CSV 中给出原因。基础入口使用 NumPy 和 OpenCV，扫描线流程另需 SciPy 和 Numba。两者都能在 CPU 上运行，无需训练、网络服务或模型权重。
+
+## 实拍演示 · 连续五帧拼接
+
+![上方为五个实拍视图，下方为扫描线拼接预览的上部](docs/row-showcase.png)
+
+[完整预览](docs/row-five.png) · [1.2 米严格前景](docs/row-strict.png) · [与基础版及旧版整排对比](docs/row-comparison.png) · [五帧流程逐步说明](docs/scanline.md)
+
+v0.2.0 的 `scanline` 使用光流配准、全局轨迹、接缝重选与局部保形。下图由左至右为配准彩色图、改动前的五帧预览和新预览。冲突像素只进入预览。定量分析请结合严格掩码与深度来源。
+
+![黄果、青果和低垂果串的边缘对比](docs/row-edges.png)
+
+在仓库根目录用合成数据走通这条流程。实拍图用于展示，仓库不含原始数据集。
+
+```bash
+python -m pip install ".[scanline]"
+python -m rowguard.scanline_demo --out example-frames
+python -m rowguard scanline example-frames/strip.json --out example-run --far-mm 1200
+```
+
+## 基础版合成测试
 
 ![合成回归测试。左图为错误深度导致的黑色缺口，中间标出投影的 49 个像素，右图为修复结果](docs/synthetic.png)
 
@@ -25,6 +45,8 @@ python -m unittest discover -s tests -v
 先打开 `demo-run/repaired/strict.png`，再看 `events.png` 和 `audit.csv`。示例包含五个横向视图、一个 7 × 7 的错误深度区和一份标定映射。测试要求修复全部 49 个像素，整张结果与合成真值逐像素一致。`demo-run/stitched` 还会演示从已知位移生成基础长图。两条演示路径使用相同的输入帧，各自独立运行。
 
 ## 使用自己的数据
+
+要使用实拍演示对应的算法，请先看 [scanline 输入要求和示例](docs/scanline.md)。下面保留两个独立的基础入口。
 
 ### 已有水平位移的 RGB-D 序列
 
@@ -70,9 +92,9 @@ python -m rowguard run input.json --out outputs/repaired --near-mm 500 --far-mm 
 ## 开发与发布
 
 ```bash
-python -m pip install -e .
+python -m pip install -e ".[scanline]"
 python -m docs.render_example
 python -m unittest discover -s tests -v
 ```
 
-使用合成回归测试提交改动。请勿将采集图像、深度文件、私有模型和现场路径提交到仓库。当前版本没有附带开源许可证，公开分发前请由代码权利人确认授权范围。
+使用合成回归测试提交改动。请勿将采集图像、深度文件、私有模型和现场路径提交到仓库。此仓库尚未附带开源许可证。
