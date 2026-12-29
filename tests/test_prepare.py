@@ -40,7 +40,8 @@ class PrepareTest(unittest.TestCase):
 
     def test_keeps_existing_sources_and_stopped_views(self):
         path = prepare(self.table_for([0, 80, 80, 160]), self.out, reference_mm=920)
-        self.assertEqual(path, self.out / "strip.json")
+        # Windows runners may expose both an 8.3 short path and its full name.
+        self.assertTrue(path.samefile(self.out / "strip.json"))
         manifest = json.loads(path.read_text(encoding="utf8"))
         self.assertEqual(manifest["reference_mm"], 920)
         self.assertEqual([x["origin"] for x in manifest["frames"]], [0, 80, 80, 160])
