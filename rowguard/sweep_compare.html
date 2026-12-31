@@ -1,0 +1,52 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>番茄计数 · 逐处对照</title>
+<style>
+*{box-sizing:border-box}body{background:#071512;color:#e5f1ea;font:16px/1.55 "Microsoft Yahei",sans-serif;max-width:1450px;margin:auto;padding:2vw}
+h1{font-size:26px}h1 span{font-size:16px;color:#93b6aa;font-weight:400}h2{font-size:19px}a{color:#99e5c7}nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:15px 0}
+section{background:#102820;padding:12px 18px;border-radius:12px}button,select{font:inherit;border-radius:6px;color:#eef5f1;border:1px solid #375a50;background:#193c32;padding:6px 15px;cursor:pointer}button:hover,button.on{background:#c0f194;color:#092418}
+p,small{color:#abc9bc}b{color:#c9f798}input{accent-color:#b0f090;flex:1;min-width:160px}
+#stats{display:flex;gap:22px;flex-wrap:wrap;font-variant-numeric:tabular-nums}figure{margin:0}
+#labels{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;color:#ffbe66;font-size:17px;margin-top:18px}
+#labels div:nth-child(even){color:#75e8c3}
+img{width:100%;display:block;margin:8px auto;cursor:zoom-in}
+#caption{border-left:3px solid #bdea96;padding:8px 15px;background:#153429}
+@media(max-width:750px){#labels{font-size:12px}body{font-size:14px}section{padding:8px}#stats{gap:6px}}
+</style><body>
+<h1>番茄计数　<span>同一位置的前后对照</span></h1>
+<nav id="groups"></nav>
+<section><div id="stats"></div>
+<nav><select id="kind"><option value="">全部计数变化</option><option value="add">逐帧补计</option><option value="remove">逐帧移出</option><option value="reject">长图移出</option></select>
+<a id="changes">变更表</a><a id="cases">原长图独有位置</a><a id="trace">原帧回查表</a></nav></section>
+<figure><div id="labels"><div>原帧 · 之前</div><div>原帧 · 现在</div><div>长图 · 之前</div><div>长图 · 现在</div></div>
+<img id="photo" alt="四栏局部实拍对照。点击查看大图"><figcaption id="caption"></figcaption></figure>
+<nav><button id="prev">‹ 上一处</button><input type="range" min="0" id="seek" aria-label="切换位置"><b id="position"></b><button id="next">下一处 ›</button></nav>
+<p>实线框表示纳入统计的目标。白色角标指向检查区域。原帧两栏显示当前帧内可见的已确认轨迹，长图两栏显示独立检测结果。移出长图的案例选择覆盖该区域的相机中心帧，视差可能造成位置偏移。点击图片放大。</p>
+<p>可用方向键切换。百分比是长图与逐帧数量之差除以逐帧数量。轨迹重连可能改变编号，按原帧框关联。达到相近数量仍可能有漏检与错配。图中的估深值以毫米为单位。</p>
+<script id="payload" type="application/json">__JSON__</script><script>
+const $=k=>document.getElementById(k),data=JSON.parse($('payload').textContent);
+const names={add:'逐帧补计',remove:'逐帧移出',reject:'长图移出'},zh={green:'青果',yellow:'黄果',red:'红果',orange:'橙果'},why={dark_red:'孤立暗红区域',pale_cut:'疑似剪枝切口',isolated_small:'孤立小框，疑似茎秆',weak_duplicate:'同色弱框重叠'};
+let group,rows=[],index=0;
+function show(i){
+ const n=rows.length;
+ $('photo').hidden=!n;$('photo').style.display=n?'block':'none';
+ $('prev').disabled=$('next').disabled=$('seek').disabled=!n;
+ $('seek').max=Math.max(0,n-1);index=n?(i+n)%n:0;$('seek').value=index;
+ $('position').textContent=(n?index+1:0)+' / '+n;
+ if(!n){$('caption').textContent='此组没有该类变动';return}
+ const r=rows[index];$('photo').src=r.file;
+ $('caption').textContent=names[r.kind]+'　'+r.id+'　·　F'+r.source+'　·　'+zh[r.color]+'　'+r.before+' → '+(why[r.after]||r.after)+(r.views?'　·　'+r.views+' 个视角':'')+(r.depth?'　·　'+r.depth+' mm':'')
+}
+function filter(){rows=data.groups[group].filter(r=>!$('kind').value||r.kind===$('kind').value);show(0)}
+function pick(g){
+ group=g;
+ for(const b of $('groups').children)b.className=b.value===g?'on':'';
+ const a=data.old.find(t=>t.group===g),b=data.new.find(t=>t.group===g);
+ $('stats').innerHTML=[['逐帧去重','tracks'],['长图检出','panorama'],['一对一配对','matched'],['数量差','difference'],['未配对合计',null]].map(([title,key])=>'<span>'+title+'　'+(key?a[key]:a.tracks_only+a.panorama_only)+' → <b>'+(key?b[key]:b.tracks_only+b.panorama_only)+'</b></span>').join('');
+ $('changes').href=g+'/changes.csv';$('cases').href=g+'/disputed.csv';$('trace').href=g+'/traces.csv';
+ $('kind').value='';filter()
+}
+for(const g of ['right','left_4k','left'])if(data.groups[g]){const b=document.createElement('button');b.value=g;b.textContent=data.names[g];b.onclick=()=>pick(g);$('groups').appendChild(b)}
+$('photo').onclick=()=>window.open($('photo').src,'_blank');$('next').onclick=()=>show(index+1);$('prev').onclick=()=>show(index-1);
+$('seek').oninput=e=>show(+e.target.value);$('kind').onchange=filter;
+window.onkeydown=e=>{if(e.target.matches('select,input'))return;if(e.key==='ArrowLeft')show(index-1);if(e.key==='ArrowRight')show(index+1)};
+pick($('groups').firstChild.value)
+</script></body></html>

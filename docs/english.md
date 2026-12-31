@@ -1,6 +1,10 @@
 # RowGuard RGB-D
 
+Version 0.4.0 adds an offline comparison viewer. After the counting example below, run `python -m rowguard.compare outputs/demo-source --groups left --out outputs/demo-compare` and open `outputs/demo-compare/left/index.html`. The default compares OpenCV tracks with detections on a stitched panorama. Add `--tomato-acl` for the optional frame-level model comparison. See the [method and limitations](comparison.zh-CN.md).
+
 RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. The default pipeline runs offline. The optional pretrained detector downloads a version-pinned ONNX file on first use.
+
+For a registered strip, install `.[scanline,yolo]` and run `python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensus-weights models/prior.pt --out outputs/review`. Supply two trusted single-class tomato checkpoints, or omit the second model for single-model inference. The [validation guide](consensus.zh-CN.md) covers image-level scoring and the limits of track and panorama agreement. The field data and private weights stay local.
 
 ## Count tomatoes by camera group
 

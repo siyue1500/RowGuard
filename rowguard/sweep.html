@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'">
+<title>RowGuard · 番茄整排复核</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1760px;background:#091411;color:#e9f5ec;font:15px/1.55 "Microsoft YaHei",sans-serif;padding:16px 3vw}
+h1,h2,p{margin:6px 0}h1{font-size:24px}h2{font-size:18px}
+header,nav,footer,.line{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:8px 0}
+header h1,.push{margin-right:auto}a{color:#98e6d4}small,p{color:#b4c8c1;font-size:14px}strong{color:#c6f694}
+button,a.action,select{font:inherit;padding:6px 12px;border:1px solid #35514a;border-radius:7px;background:#152b25;color:#e6f8ee;text-decoration:none;cursor:pointer}
+button:hover,a.action:hover,.accent{background:#c6f694!important;color:#0d2317!important}button:disabled{opacity:.4;cursor:default}
+article{border:1px solid #30453f;background:#112520;border-radius:12px;overflow:hidden;margin:14px 0;padding:10px 16px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;text-align:right}td,th{border-bottom:1px solid #29433c;padding:6px 10px}
+th{font-weight:400;color:#adcbc1;font-size:14px}td:first-child,th:first-child{text-align:left}
+b,.num{font-variant-numeric:tabular-nums}td.num{font-size:21px;color:#c6f694}
+section{overflow:auto}#panes{display:grid;grid-template-columns:minmax(220px,31fr) minmax(240px,69fr);gap:10px}
+figure{background:#040908;margin:0;min-width:0;border-radius:8px;overflow:hidden}
+figcaption{background:#162c26;padding:7px 12px;font-size:14px}canvas{display:block;width:100%;height:clamp(294px,60vh,1150px);touch-action:none;cursor:crosshair}
+#bar{flex:1;min-width:145px}input{accent-color:#c6f694}#detail{background:#152d26;padding:10px 15px;border-left:3px solid #c6f694}
+#detail a{margin-left:12px}.cyan{color:#6eebd6}.gold{color:#ffbf65}.pink{color:#fc96df}.note{font-size:14px;color:#c2d7ce}
+[hidden]{display:none!important}@media(max-width:740px){#panes{grid-template-columns:1fr}canvas{height:35vh}h1{font-size:19px}article{padding:6px}button,select{font-size:13px;padding:5px}nav{gap:5px}table{min-width:520px}}
+</style></head><body>
+<div id="home" hidden>
+<header><h1>RowGuard　/　番茄整排统计</h1><a href="counts/report.html">逐果记录</a><a href="summary.csv">汇总 CSV</a></header>
+<p id="about"></p><div id="cards"></div>
+<p>合计包含待判色果实。每组独立计数。逐帧结果按轨迹去重，长图结果单独检测。差值为长图数减去轨迹数，百分比以轨迹数为分母。两种方法都可能漏检或重复，不能当作人工真值。不同组可能拍到同一批果实，请勿直接相加。</p>
+</div>
+<div id="review" hidden>
+<header><h1 id="title"></h1><a href="../index.html">统计总览</a><a id="trace">轨迹复核</a><a href="pairs.csv">配对表</a><a href="per_frame.csv">逐帧计数</a><a href="differences.csv">差异线索</a><a href="comparison.jpg">整图标记</a><a id="long">压缩长图</a></header>
+<div class="line" id="metrics"></div>
+<nav><select id="filter" aria-label="定位配对差异"><option value="all">全部位置</option><option value="track">仅轨迹有</option><option value="pano">仅长图有</option><option value="color">颜色不一致</option></select>
+<button id="before">上一个</button><button id="after">下一个</button><span class="push" id="total"></span>
+<label><input type="checkbox" id="hide">隐藏框</label><label><input type="checkbox" id="pending">含未计框</label>
+<button id="minus">−</button><button id="plus">＋</button><button id="reset">整帧</button></nav>
+<div id="panes">
+<figure><figcaption id="frameName"></figcaption><canvas id="raw"></canvas></figure>
+<figure><figcaption>拼接长图　·　<span class="cyan">配对</span>　<span class="gold">仅长图有</span>　<span class="pink">仅轨迹有</span>　白框标出原帧覆盖范围</figcaption><canvas id="wide"></canvas></figure>
+</div>
+<nav><button id="prev">‹</button><button id="play" class="accent">播放</button><button id="next">›</button><b id="num"></b><input aria-label="选择原始帧" id="bar" type="range" min="0" value="0"><a id="packed" hidden>本帧前景</a></nav>
+<div id="detail"></div>
+<footer class="note">点击框联查同一位置。滚轮放大，按住拖动。累计值按全段确认的轨迹首次出现帧归属。长图框来自独立分块检测，圆圈来自轨迹坐标，灰色表示未计入。匹配仅代表果心接近，遮挡和视差可能引起偏移。</footer>
+</div>
+<script id="data" type="application/json">__PAYLOAD__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),data=JSON.parse($('data').textContent);
+const tone={red:'红',orange:'橙',yellow:'黄',green:'青',unknown:'未定'};
+const val=n=>Number(n).toLocaleString('zh-CN'),sign=n=>n>0?'+'+n:String(n);
+const delta=r=>r.independent_views<2?'无独立视角可比较':sign(r.difference)+(r.difference_pct===null?'':'（'+sign(r.difference_pct)+'%）');
+function home(){
+ $('home').hidden=false;
+ const model=data.model;
+ const mode=model.consensus
+   ? '双模型复核　·　主模型 '+model.input_size+' px 与镜像 '+model.mirror_size+' px　·　候选阈值 '+model.threshold+' / '+model.prior_threshold
+   : '单模型　·　推理长边 '+model.input_size+' px　·　最低置信度 '+model.threshold;
+ $('about').textContent='前景 '+data.near+'–'+data.far+' mm　·　'+mode;
+ const mb=n=>(n/1e6).toFixed(2)+' MB';
+ for(const r of data.groups){
+  const g=r.group,base='rows/'+g+'/final/',card=document.createElement('article');
+  const row=(title,k,total)=>'<tr><td>'+title+'</td>'+['red','orange','yellow','green','unknown'].map(c=>'<td>'+val(r[k+'_'+c])+'</td>').join('')+'<td class="num">'+val(total)+'</td></tr>';
+  card.innerHTML='<header><h2>'+data.names[g]+'　<small>F'+r.first_frame+' – F'+r.last_frame+'　/　'+r.frames+' 帧</small></h2><span class="push"></span><a class="action accent" href="'+g+'/index.html">查看原帧与长图 ↗</a></header>'+
+  '<section><table><tr><th>统计方法</th><th>红果</th><th>橙果</th><th>黄果</th><th>青果</th><th>待判色</th><th>合计</th></tr>'+
+  (r.independent_views<2?'<tr><td>原帧 · 跨帧去重</td><td colspan="5">仅一个视角，无法跨视角确认</td></tr>':row('原帧 · 跨帧去重','tracks',r.tracks))+row(r.static_view?'代表帧 · 独立检测':'长图 · 独立检测','pano',r.panorama)+'</table></section>'+
+  '<div class="line"><b>差值 '+delta(r)+'</b><span>一对一配对 '+r.matched+'</span><span class="pink">仅轨迹 '+r.tracks_only+'</span><span class="gold">仅长图 '+r.panorama_only+'</span><span>颜色分歧 '+r.color_disagreements+'</span><span>待核轨迹 '+r.review+'</span></div>'+
+  '<p>'+r.width+' × '+r.height+' px　·　PNG '+mb(r.png_bytes)+' → JPEG '+mb(r.jpeg_bytes)+'　·　节省 '+(100*(1-r.jpeg_bytes/r.png_bytes)).toFixed(1)+'%'+(r.foreground_psnr_db?'　·　前景 PSNR '+r.foreground_psnr_db+' dB':'')+'</p>'+
+  (r.near_single?'<p>长图独有的 '+r.panorama_only+' 处中，'+r.near_single+' 处附近仅有单视角轨迹，保留待核。</p>':'')+
+  (r.static_view?'<p class="gold">行程不足，长图使用中间帧。独立视角不足时，轨迹计数可能为 0，请参考单帧检测。</p>':'')+
+  '<footer><a href="'+base+'preview.jpg">压缩长图</a><a href="'+base+'preview.png">无损长图</a><a href="'+base+'strict.png">严格深度图像</a><a href="'+g+'/comparison.jpg">配对标记图</a><a href="'+g+'/panorama.csv">长图 CSV</a><a href="counts/'+g+'/fruits.csv">轨迹 CSV</a>'+
+  (r.packed_bytes?'<a href="foreground/'+g+'/sizes.csv">前景 WebP 平均 '+(r.packed_bytes/r.frames/1000).toFixed(1)+' KB / 帧</a>':'')+'</footer>';
+  $('cards').append(card)
+ }
+}
+if(data.groups)home();else review();
+function review(){
+ $('review').hidden=false;
+ const r=data.summary,g=r.group,frames=data.frames,P=data.pano,T=data.tracks,tw=data.tile;
+ const matched='#70efd4',one='#ffbf65',two='#fc96df',gray='#9ca99f';
+ const canvases=[$('raw'),$('wide')],clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+ $('title').textContent=data.name+'　/　原帧与长图';
+ $('long').href='../rows/'+g+'/final/preview.jpg';
+ $('metrics').textContent='去重轨迹 '+r.tracks+'　 长图 '+r.panorama+'　 差值 '+delta(r)+'　 配对 '+r.matched+'　 仅轨迹 '+r.tracks_only+'　 仅长图 '+r.panorama_only;
+ if(r.independent_views<2){
+  $('metrics').textContent='仅一个独立视角　·　代表帧前景检出 '+r.panorama+' 颗　·　无法跨视角确认，灰框可供复核';
+  $('filter').options[2].text='代表帧检出'
+ }
+ $('bar').max=frames.length-1;
+ let f=0,track=null,pano=null,zoom=1,dx=0,dy=0,img,timer,choices=[],selected=-1;
+ if(!r.tracks)$('pending').checked=true;
+ const cache=new Map(), transforms=[];
+ function tile(j){
+  if(!cache.has(j)){
+   const a=new Image();cache.set(j,a);a.onload=draw;a.onerror=()=>{$('detail').textContent='缺失长图分块 '+j};
+   a.src='tile_'+j+'.jpg'
+  }
+  return cache.get(j)
+ }
+ function draw(){
+  const frame=frames[f],dpr=devicePixelRatio||1;
+  canvases.forEach((c,side)=>{
+   const w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;
+   const s=zoom*Math.min(h/(side?r.height:data.frameHeight),w/data.frameWidth);
+   const width=side?r.width:data.frameWidth,height=side?r.height:data.frameHeight;
+   const bound=(p,n,m)=>n<2*m?n/2:clamp(p,m,n-m);
+   const x=bound((side?frame.x:0)+data.frameWidth/2+dx,width,w/(2*s)),y=bound(height/2+dy,height,h/(2*s));
+   const l=w/2-x*s,t=h/2-y*s;transforms[side]={l,t,s};
+   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);const ctx=c.getContext('2d');ctx.scale(dpr,dpr);
+   const box=(b,color,focus)=>{
+    ctx.strokeStyle=focus?'#fff':color;ctx.lineWidth=focus?3:zoom<1.5?1.15:1.8;
+    ctx.strokeRect(l+b[0]*s,t+b[1]*s,(b[2]-b[0])*s,(b[3]-b[1])*s)
+   };
+   if(!side){
+    if(!img.naturalWidth)return;
+    ctx.drawImage(img,l,t,width*s,height*s);
+    if(!$('hide').checked)for(const b of frame.boxes){
+     const obj=T[b[5]],ok=obj&&obj[4]==='counted';
+     if(ok||$('pending').checked)box(b,ok?(obj[8]?matched:two):gray,track&&b[5]===track)
+    }
+   }else{
+    const i0=Math.max(0,Math.floor(-l/s/tw)),i1=Math.min(Math.ceil(width/tw)-1,Math.floor((w-l)/s/tw));
+    for(let j=i0;j<=i1;j++){
+     const im=tile(j);if(im.naturalWidth)ctx.drawImage(im,l+j*tw*s,t,im.naturalWidth*s,height*s)
+    }
+    for(const j of cache.keys())if(j<i0-2||j>i1+2)cache.delete(j);
+    if($('hide').checked)return;
+    ctx.strokeStyle='#ffffff99';ctx.lineWidth=1;ctx.setLineDash([6,6]);
+    ctx.strokeRect(l+frame.x*s,t,data.frameWidth*s,height*s);ctx.setLineDash([]);
+    for(const [id,b] of Object.entries(P)){
+     if(b[2]*s+l<0||b[0]*s+l>w)continue;
+     box(b,b[6]?matched:one,pano===id)
+    }
+    for(const [id,o] of Object.entries(T)){
+     const u=l+o[0]*s,v=t+o[1]*s;
+     if(u<0||u>w||v<0||v>h||o[4]!=='counted'&&!$('pending').checked)continue;
+     ctx.strokeStyle=track===id?'white':o[4]!=='counted'?gray:o[8]?matched:two;
+     ctx.lineWidth=track===id?3:1.5;ctx.beginPath();
+     ctx.arc(u,v,track===id?12:o[8]?2.5:6,0,2*Math.PI);ctx.stroke()
+    }
+   }
+  })
+ }
+ function info(){
+  const a=T[track],b=P[pano],parts=[];
+  if(a&&!data.hints[pano])parts.push('轨迹 '+track+' · '+tone[a[3]]+'果 · '+a[5]+(a[6]?' · '+a[6]+' mm（'+(a[7]==='sensor'?'实测':'估计')+'）':''));
+  if(data.hints[pano])parts.push('附近未计轨迹 '+data.hints[pano]+' · '+T[data.hints[pano]][5]+'（位置线索）');
+  else if(b&&!b[6])parts.push('附近没有未计轨迹');
+  if(b)parts.push('长图 '+pano+' · '+tone[b[5]]+'果 · '+b[4].toFixed(2));
+  $('detail').textContent=parts.join('　 /　 ')||'拖动进度条，原帧和长图会同步移动。点击目标或切换上方差异类型进行复核。';
+  $('trace').href='../counts/'+g+'/frames.html?frame='+(a?a[2]:f)+(a?'&id='+encodeURIComponent(track):'');
+ }
+ function load(n,keep=false){
+  f=clamp(n,0,frames.length-1);const o=frames[f];$('bar').value=f;
+  if(!keep){track=pano=null;dx=dy=0;selected=-1;$('total').textContent=choices.length+' 项'}
+  $('frameName').textContent='F'+o.index+'　候选 '+o.boxes.length+'　已计可见 '+o.visible+'　首次出现 +'+o.added+'　累计 '+o.cumulative;
+  $('num').textContent='F'+o.index+'　'+(f+1)+' / '+frames.length;
+  const image=img=new Image();image.onload=()=>{if(img===image)draw()};image.onerror=()=>{$('detail').textContent='无法读取原帧'};
+  image.src='../counts/'+g+'/frames/'+f+'.jpg';
+  $('packed').hidden=!r.packed_bytes;$('packed').href='../foreground/'+g+'/'+f+'.webp';info();draw()
+ }
+ function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+ function choose(a,b){
+  stop();track=a||data.hints[b]||null;pano=b||null;
+  const tr=T[track],p=P[pano];
+  if(!tr&&!p){info();draw();return}
+  const x=tr?tr[0]:(p[0]+p[2])/2,y=tr?tr[1]:(p[1]+p[3])/2;
+  const best=tr?tr[2]:frames.reduce((best,o,j)=>Math.abs(o.x+data.frameWidth/2-x)<Math.abs(frames[best].x+data.frameWidth/2-x)?j:best,0);
+  if(tr&&tr[4]!=='counted')$('pending').checked=true;
+  const obs=frames[best].boxes.find(z=>z[5]===track);
+  dx=(obs?(obs[0]+obs[2])/2:x-frames[best].x)-data.frameWidth/2;
+  dy=y-data.frameHeight/2;zoom=3.5;$('hide').checked=false;load(best,true)
+ }
+ function move(step){
+  if(!choices.length)return;
+  selected=(selected+step+choices.length)%choices.length;
+  $('total').textContent=(selected+1)+' / '+choices.length;
+  choose(...choices[selected])
+ }
+ function filter(){
+  const mode=$('filter').value;
+  choices=mode==='pano'?Object.entries(P).filter(([id,b])=>!b[6]).map(([id])=>[null,id]):
+   Object.entries(T).filter(([id,a])=>a[4]==='counted'&&(mode==='all'||(mode==='track'?!a[8]:a[8]&&a[3]!==P[a[8]][5]))).map(([id,a])=>[id,a[8]]);
+  $('before').disabled=$('after').disabled=!choices.length;selected=-1;
+  $('total').textContent=choices.length+' 项';
+  if(mode!=='all'&&choices.length)move(1);else{zoom=1;load(f)}
+ }
+ canvases.forEach((c,i)=>{
+  let drag;
+  c.onwheel=e=>{
+   e.preventDefault();stop();const {s,l,t}=transforms[i],z=clamp(zoom*(e.deltaY<0?1.3:1/1.3),1,20);
+   dx=(e.offsetX-l)/s-(i?frames[f].x:0)-data.frameWidth/2-(e.offsetX-c.clientWidth/2)*zoom/(z*s);
+   dy=(e.offsetY-t)/s-(i?r.height:data.frameHeight)/2-(e.offsetY-c.clientHeight/2)*zoom/(z*s);
+   zoom=z;if(z===1)dx=dy=0;draw()
+  };
+  c.onpointerdown=e=>{stop();drag=[e.clientX,e.clientY,dx,dy];c.setPointerCapture(e.pointerId)};
+  c.onpointermove=e=>{if(!drag)return;let s=transforms[i].s;dx=drag[2]-(e.clientX-drag[0])/s;dy=drag[3]-(e.clientY-drag[1])/s;draw()};
+  c.onpointercancel=()=>drag=null;
+  c.onpointerup=e=>{
+   if(!drag)return;let click=Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<5;drag=null;if(!click)return;
+   let {s,l,t}=transforms[i],u=(e.offsetX-l)/s,v=(e.offsetY-t)/s,res,best=28/s;
+   if(i){
+    for(const [id,a] of Object.entries(T)){
+     if(a[4]!=='counted'&&!$('pending').checked)continue;
+     const d=Math.hypot(a[0]-u,a[1]-v);if(d<best){best=d;res=[id,a[8]]}
+    }
+    for(const [id,b] of Object.entries(P)){
+     const d=Math.hypot((b[0]+b[2])/2-u,(b[1]+b[3])/2-v);
+     if(d<best){best=d;res=[b[6],id]}
+    }
+   }else for(const b of frames[f].boxes){
+    const a=T[b[5]];if(!a||a[4]!=='counted'&&!$('pending').checked)continue;
+    const d=Math.hypot((b[0]+b[2])/2-u,(b[1]+b[3])/2-v);
+    if(d<best){best=d;res=[b[5],a[8]]}
+   }
+   if(res)choose(...res)
+  }
+ });
+ $('filter').onchange=filter;$('after').onclick=()=>move(1);$('before').onclick=()=>move(-1);
+ $('bar').oninput=e=>{stop();load(+e.target.value)};
+ $('prev').onclick=()=>{stop();load(f-1)};$('next').onclick=()=>{stop();load(f+1)};
+ $('play').onclick=()=>{if(timer){stop();return}if(f===frames.length-1)load(0);
+ $('play').textContent='暂停';timer=setInterval(()=>{if(f===frames.length-1)stop();else if(img.complete)load(f+1)},380)};
+ $('reset').onclick=()=>{zoom=1;load(f)};$('plus').onclick=()=>{zoom=Math.min(20,zoom*1.4);draw()};
+ $('minus').onclick=()=>{zoom=Math.max(1,zoom/1.4);draw()};
+ $('hide').onchange=$('pending').onchange=draw;window.onresize=draw;
+ const wanted=new URLSearchParams(location.search).get('frame');
+ f=wanted===null?Math.floor(frames.length/2):Math.max(0,frames.findIndex(a=>a.index===Number(wanted)));filter();
+}
+</script></body></html>

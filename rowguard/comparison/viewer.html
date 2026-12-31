@@ -1,0 +1,80 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RowGuard · OpenCV 对照</title>
+<style>
+body{margin:0;background:#eef3ef;color:#113c32;font:14px/1.55 system-ui,sans-serif}
+main{max-width:1480px;margin:auto;padding:12px}header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h2{margin:0 auto 0 0}button,select{color:inherit;border:1px solid #abc6bc;border-radius:6px;background:white;padding:6px;cursor:pointer}
+section{margin:10px 0;display:grid;gap:2px;background:#28463d}
+.frames{grid-template-columns:1fr 1fr}article{background:#101916;min-width:0}
+b{display:block;padding:5px 12px;color:#51eac1}article+article b{color:#ffc260}
+canvas{display:block;width:100%;height:32vh;cursor:grab;touch-action:none}.frames canvas{height:70vh}
+input{accent-color:#155e4e}input[type=range]{flex:1;min-width:140px}
+</style><main><header><h2 id="title"></h2>
+<select id="mode"><option value="all">全部标记</option><option value="diff">仅未配对</option><option value="none">无标记</option></select>
+<label><input type="checkbox" id="ids" checked>编号</label><button id="reset">还原</button><button id="native">1:1</button></header>
+<section id="pair"><article><b id="a"></b><canvas></canvas></article><article><b id="b"></b><canvas></canvas></article></section>
+<footer><button id="prev">◀</button><button id="play">播放</button><button id="next">▶</button>
+<input id="slide" type="range" min="0" value="0" aria-label="位置"><strong id="where"></strong></footer>
+<p id="hint"></p><p>拖动画面平移，滚轮同步缩放，双击还原。未配对也可能由中心偏移、遮挡或合框引起，不能直接当作漏检数。</p>
+</main><script>
+const data=__REPORT__, $=id=>document.getElementById(id), frames=data.kind==='frames';
+const canvases=[...document.querySelectorAll('canvas')], range=$('slide'), cache=new Map();
+let frame=0,x=0,y=0,z=1,drag=null,timer;
+$('title').textContent='RowGuard · '+data.group+' / '+(frames?'原帧候选':'长图计数');
+$('pair').className=data.kind;
+$('hint').textContent=frames?'左为 OpenCV，右为 YOLO。实线框属于计入轨迹，虚线为待复核或排除。差异按当前帧候选中心匹配。':'上方圆圈为逐帧轨迹位置和参考半径，下方矩形为长图检测框。两边仅展示计入编号。';
+const page=()=>data.pages[frame], clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function paint(){
+ const p=page(),w=canvases[0].clientWidth,h=canvases[0].clientHeight;
+ x=clamp(x,0,p.w);y=clamp(y,0,p.h);
+ const L=Math.min(Math.max(w/2-z*x,w-p.w*z),0),T=Math.min(Math.max(h/2-z*y,h-p.h*z),0);
+ const dx=p.w*z<=w?(w-p.w*z)/2:L,dy=p.h*z<=h?(h-p.h*z)/2:T;
+ x=(w/2-dx)/z;y=(h/2-dy)/z;
+ range.max=frames?data.pages.length-1:p.w;range.value=frames?frame:Math.round(x);
+ $('where').textContent=(frames?'F'+frame:'x '+Math.round(x))+' / '+range.max;
+ canvases.forEach((v,j)=>{
+  const ctx=v.getContext('2d'),rows=j?p.B:p.A,clr=j?'#ffbc53':'#3cf6bc';
+  $(j?'b':'a').textContent=(j?(frames?'B · YOLO':'B · 长图 OpenCV'):'A · 逐帧 OpenCV')+'　'+rows.length+(frames?' 个候选':' 个计入编号');
+  v.width=w;v.height=h;
+  for(let i=Math.max(0,Math.floor(-dx/z/1024));i<Math.min(Math.ceil(p.w/1024),Math.ceil((w-dx)/z/1024));i++){
+   const src=frame+'-'+i+'.png';
+   if(!cache.has(src)){
+    const im=new Image();cache.set(src,im);im.onload=()=>requestAnimationFrame(paint);im.src=src;
+   }
+   const im=cache.get(src),a=Math.round(dx+i*1024*z);
+   if(im.complete&&im.naturalWidth)ctx.drawImage(im,a,dy,Math.round(dx+(i*1024+im.width)*z)-a,p.h*z);
+  }
+  if($('mode').value==='none')return;
+  for(const t of rows){
+   if($('mode').value==='diff'&&t.paired)continue;
+   const u=dx+z*t.x,r=t.r*z,b=dy+z*t.y;
+   if(u+2*r<0||u-2*r>w||b+2*r<0||b-2*r>h)continue;
+   ctx.beginPath();ctx.lineWidth=1.6;ctx.strokeStyle=clr;ctx.setLineDash(t.counted?[]:[4,3]);
+   if(t.box){let [l,k,e,f]=t.box;ctx.rect(dx+l*z,dy+k*z,(e-l)*z,(f-k)*z)}
+   else ctx.arc(u,b,r,0,Math.PI*2);
+   ctx.stroke();
+   if($('ids').checked&&r>8){ctx.fillStyle='#132820de';ctx.fillRect(u-18,b-r-14,42,14);ctx.fillStyle=clr;ctx.fillText((j?'B':'A')+t.id.replace(/^P?0*/,''),u-17,b-r-3)}
+  }
+ });
+ if(frames)for(const k of cache.keys())if(Math.abs(parseInt(k)-frame)>2)cache.delete(k);
+}
+function reset(){const p=page(),v=canvases[0];z=frames?Math.min(v.clientHeight/p.h,v.clientWidth/p.w):Math.min(1,v.clientHeight/Math.min(800,p.h));x=frames?p.w/2:0;y=frames?p.h/2:0;paint()}
+function seek(v){if(frames)frame=clamp(Math.round(v),0,data.pages.length-1);else x=v;paint()}
+range.oninput=()=>seek(+range.value);
+function step(s){seek(frames?frame+s:x+s*canvases[0].clientWidth/z*.6)}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('play').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='播放';return}
+ $('play').textContent='暂停';timer=setInterval(()=>{let n=+range.value;seek(frames?n+1:x+20/z);if(+range.value===n)$('play').click()},frames?330:65)};
+$('native').onclick=()=>{z=1;paint()};$('reset').onclick=reset;
+$('mode').onchange=$('ids').onchange=paint;
+for(const v of canvases){
+ v.onpointerdown=e=>{drag=[x,y,e.clientX,e.clientY];v.setPointerCapture(e.pointerId)};
+ v.onpointermove=e=>{if(drag){x=drag[0]-(e.clientX-drag[2])/z;y=drag[1]-(e.clientY-drag[3])/z;paint()}};
+ v.onpointercancel=v.onpointerup=()=>drag=null;
+ v.onwheel=e=>{e.preventDefault();let last=z;z=clamp(z*(e.deltaY<0?1.25:.8),.03,10);
+ x+=(e.offsetX-v.clientWidth/2)*(1/last-1/z);y+=(e.offsetY-v.clientHeight/2)*(1/last-1/z);paint()};
+ v.ondblclick=reset;
+}
+window.onresize=paint;reset();
+</script></html>

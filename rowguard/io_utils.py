@@ -1,10 +1,17 @@
 """Manifest I/O. All coordinates are in native pixels. Depth is uint16 mm."""
 
+import csv
 import json
-from pathlib import Path
 from functools import lru_cache
 import numpy as np
 import cv2 as cv
+
+
+def table(path, fields, rows):
+    with path.open("w", encoding="utf-8-sig", newline="") as dst:
+        out = csv.DictWriter(dst, fieldnames=fields, extrasaction="ignore")
+        out.writeheader()
+        out.writerows(rows)
 
 
 def read(path):

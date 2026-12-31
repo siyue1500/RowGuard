@@ -239,7 +239,6 @@ def fit(shape, files, tracks=()):
         for row, m in props:
             m[:] = initial[row["id"]]
 
-    bad = []
     for attempt in range(9):
         field = displacement(shape, props, offsets)
         bounds = check_field(field)
@@ -257,7 +256,7 @@ def fit(shape, files, tracks=()):
                 if low < 0.4 or high > 2.4:
                     failed.append(key)
             rollback(failed or list(offsets))
-            del field
+            field = None
             continue
         if bounds[0] < 0.4:
             field *= 0.78
@@ -309,7 +308,7 @@ def fit(shape, files, tracks=()):
         ]
         if failed:
             rollback(failed if attempt < 3 else list(offsets))
-            del field
+            field = None
             continue
         for row, m in props:
             if any(
@@ -317,8 +316,9 @@ def fit(shape, files, tracks=()):
                 for a in bad
             ):
                 m *= 0.5 if attempt < 3 else 0
-        del field
-    if bad:
+        field = None
+    else:
+        # 耗尽重试次数时，保留原始几何。
         return np.zeros((*shape, 2), dtype="f"), []
     for r, (_, m) in zip(rows, props):
         r["target"] = int(m.any())

@@ -8,14 +8,21 @@ import warnings
 import cv2 as cv
 import numpy as np
 
-from .fruit_association import COLORS, associate, core_depth, decide, guard_fragments
+from .fruit_association import BINS, COLORS, associate, core_depth, decide, guard_fragments
 from .fruit_vision import detect_frame
 from .fruit_size import measure, summarize_size
 from .fruit_report import write_report
-from .io_utils import planes, read, write
+from .io_utils import planes, read, table, write
+from .fruit_boxes import BoxSource, FrameBoxes
 
 GROUPS = ("left", "right", "left_4k")
-BGR = dict(red=(40, 40, 245), orange=(0, 128, 255), yellow=(20, 223, 255), green=(55, 213, 75))
+BGR = dict(
+    unknown=(235, 175, 210),
+    red=(40, 40, 245),
+    orange=(0, 128, 255),
+    yellow=(20, 223, 255),
+    green=(55, 213, 75),
+)
 SIZE_TEXT = {
     "ok": "多视角测量",
     "single_view": "单视角估计",
@@ -45,13 +52,6 @@ def load_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def table(path, fields, rows):
-    with path.open("w", encoding="utf-8-sig", newline="") as dst:
-        out = csv.DictWriter(dst, fieldnames=fields, extrasaction="ignore")
-        out.writeheader()
-        out.writerows(rows)
-
-
 def make_node(candidate, index, origin, rgb, z, src, cal, near, far):
     box = [int(v) for v in candidate["bbox"]]
     x0, y0, x1, y1 = box
@@ -75,6 +75,7 @@ def make_node(candidate, index, origin, rgb, z, src, cal, near, far):
         raise IOError("Thumbnail encoding failed")
     return dict(
         frame=index,
+        box_index=candidate.get("box_index"),
         origin=origin,
         x=center_x,
         y=center_y,
@@ -213,22 +214,51 @@ def _motion_reference(value):
     return value
 
 
-def count_group(group, file, folder, cal, near, far, reference=None, detector=None, preview=None):
+def count_group(
+    group,
+    file,
+    folder,
+    cal,
+    near,
+    far,
+    reference=None,
+    detector=None,
+    preview=None,
+    recover_tracks=False,
+):
     doc = load_json(file)
     scale = doc.get("scale", 1)
     if doc.get("version", 1) != 1:
         raise ValueError("Unsupported manifest version")
     # 允许不同相机组提供不同的视差参考平面。命令行显式指定时覆盖各组清单。
     reference = _motion_reference(doc.get("reference_mm", 800) if reference is None else reference)
+    if isinstance(detector, BoxSource):
+        detector = detector.for_group(group, len(doc["frames"]), folder)
     nodes, origins, (h, w), anchors = gather(file, doc, cal, near, far, detector)
-    paths = associate(nodes, scale, reference)
+    paths = associate(nodes, scale, reference, far_mm=far if recover_tracks else None)
     rows = [decide(path, origins, w, scale, near, far, reference, anchors) for path in paths]
     guard_fragments(rows)
+    if recover_tracks:
+        from .fruit_recovery import recover, export_recovery
+
+        recovery = recover(
+            rows,
+            origins,
+            w,
+            scale,
+            near,
+            far,
+            reference,
+            anchors,
+            file,
+            doc,
+            consensus=getattr(detector, "config", {}).get("consensus", False),
+        )
     rows.sort(key=lambda a: (a["x"], a["y"], a["frame"]))
     (folder / "thumbs").mkdir(parents=True)
     fruits = serialize(group, rows, cal, folder)
     selected = [row for row in fruits if row["status"] == "counted"]
-    counts = {c: sum(row["color"] == c for row in selected) for c in COLORS}
+    counts = {c: sum(row["color"] == c for row in selected) for c in BINS}
     assert sum(counts.values()) == len(selected)
     # 标记图仅供定位。统计和量尺均已在绘图前完成。
     if preview is None:
@@ -250,7 +280,7 @@ def count_group(group, file, folder, cal, near, far, reference=None, detector=No
         review=sum(o["status"] == "review" for o in fruits),
         excluded=sum(o["status"] == "excluded" for o in fruits),
         **totals(selected),
-        by_color={c: totals([o for o in selected if o["color"] == c]) for c in COLORS},
+        by_color={c: totals([o for o in selected if o["color"] == c]) for c in BINS},
         annotated=annotated,
         annotation_warning=annotation_warning,
         band_mm=[near, far],
@@ -259,6 +289,10 @@ def count_group(group, file, folder, cal, near, far, reference=None, detector=No
         detector_config=getattr(detector, "config", {}),
         calibration=cal,
     )
+    if recover_tracks:
+        result["recovery"] = export_recovery(folder, rows, recovery)
+    if isinstance(detector, FrameBoxes):
+        result["boxes"] = detector.export(rows)
     (folder / "summary.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf8"
     )
@@ -276,6 +310,7 @@ def count_all(
     reference_mm=None,
     detector=None,
     preview_root=None,
+    recover_tracks=False,
 ):
     """Run in one process, one camera group at a time. No cross-group merge."""
     if not 0 <= near_mm < far_mm <= 65535:
@@ -319,6 +354,7 @@ def count_all(
             reference_mm,
             detector,
             image,
+            recover_tracks=recover_tracks,
         )
         reports.append(summary)
         print(
@@ -333,7 +369,7 @@ def count_all(
     fields = [
         "group",
         "frames",
-        *COLORS,
+        *BINS,
         "total",
         "review",
         "excluded",

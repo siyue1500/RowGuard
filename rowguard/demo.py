@@ -3,7 +3,6 @@
 from pathlib import Path
 import json
 import numpy as np
-import cv2 as cv
 from .io_utils import write
 
 

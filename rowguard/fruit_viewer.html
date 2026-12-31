@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'">
+<title>RowGuard · 逐帧复核</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1515;color:#e8f6f2;font:15px/1.5 "Microsoft YaHei",sans-serif;margin:0 auto;max-width:1800px;padding:14px 2vw}
+header,nav,footer,.bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0}
+h1{font-size:21px;margin:0 auto 0 0}a{color:#87ecd0}button,select,input{font:inherit;accent-color:#86edce}
+button,select{padding:6px 13px;border-radius:7px;border:1px solid #36504c;color:inherit;background:#182b29;cursor:pointer}
+button:hover,select:hover,button.active{background:#98ebcf;color:#0c2520}button:disabled{opacity:.4;cursor:default}
+main{display:grid;grid-template-columns:1fr 1fr;gap:10px}article{min-width:0;border:1px solid #233e38;border-radius:8px;overflow:hidden}
+h2{margin:0;padding:7px 12px;font-size:15px;background:#172a26}
+canvas{width:100%;height:clamp(300px,64vh,1200px);display:block;background:#050b0b;touch-action:none;cursor:crosshair}
+#slider{min-width:140px;flex:1}#frame{min-width:124px;text-align:center;font-variant-numeric:tabular-nums}
+#detail{background:#192d29;border-left:3px solid #86edce;padding:9px 12px;margin:8px 0}
+small,footer{color:#bad0c9;font-size:14px}.gold{color:#ffc267}.mint{color:#70f1c1}.lilac{color:#bbbaff}
+@media(max-width:700px){main{grid-template-columns:1fr}canvas{height:35vh}button,select{padding:4px 8px}}
+</style></head><body>
+<header><h1 id="title"></h1><a href="../report.html">计数报告</a><a href="boxes.csv">逐框 CSV</a><a href="fruits.csv">轨迹 CSV</a></header>
+<nav><button id="prevPair">上一个嵌套框</button><button id="nextPair">下一个嵌套框</button><span id="count"></span>
+<select id="mode" aria-label="右侧显示内容"><option value="kept">进入轮廓提取的框</option><option value="tracks">关联到轨迹的框</option><option value="counted">已计入轨迹的框</option></select>
+<label><input id="hide" type="checkbox">隐藏框</label><label><input id="score" type="checkbox">置信度</label>
+<button id="zoomOut">−</button><button id="zoomIn">＋</button><button id="fit">整帧</button></nav>
+<main><article><h2 class="gold" id="left"></h2><canvas id="a"></canvas></article>
+<article><h2 class="mint" id="right"></h2><canvas id="b"></canvas></article></main>
+<div class="bar"><button id="prev">‹</button><button id="play">播放</button><button id="next">›</button><span id="frame"></span><input aria-label="选择帧" id="slider" type="range" min="0" value="0"></div>
+<div id="detail" aria-live="polite"></div>
+<nav id="trace" style="display:none"><b>同一轨迹</b><span id="visits"></span></nav>
+<footer>滚轮缩放，拖动同步平移，点击框可查轨迹和深度。<span class="gold">橙色为疑似嵌套小框</span><span class="lilac">紫色为其他原始框</span><span class="mint">绿色为右侧筛选结果</span>白色为当前选择。帧号从 0 开始，每条已计入轨迹在组内只计一次。</footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), db=JSON.parse($('data').textContent);
+const frames=db.frames, visits=new Map(), views=[$('a'),$('b')], pairs=[];
+const names={left:'左侧',right:'右侧',left_4k:'左侧 4K'};
+// 每个框用原始下标定位，切换过滤模式不会重编号。
+const statuses={counted:'已计入',review:'待复核',excluded:'已排除',suppressed:'嵌套抑制',no_observation:'未形成有效观测'};
+const tones={red:'红',orange:'橙',green:'青',yellow:'黄',unknown:'未定'};
+frames.forEach((bb,f)=>bb.forEach((b,j)=>{if(b[5]!==null)pairs.push([f,j]);
+ if(b[7]){if(!visits.has(b[7]))visits.set(b[7],[]);visits.get(b[7]).push([f,j])}}));
+$('title').textContent=names[db.group]+'  /  YOLO 逐帧复核';
+$('slider').max=frames.length-1;
+$('count').textContent=pairs.length+' 个疑似小框 · '+(db.suppress?'已应用抑制':'仅标记');
+$('prevPair').disabled=$('nextPair').disabled=!pairs.length;
+let f=0, selected=-1, pic, ready=false, timer=null, x=0,y=0, zoom=1;
+const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
+function show(b){
+ if($('mode').value==='tracks')return Boolean(b[7]);
+ if($('mode').value==='counted')return b[6]==='counted';
+ return b[6]!=='suppressed'
+}
+function transform(){
+ const w=views[0].clientWidth,h=views[0].clientHeight;
+ const s=zoom*Math.min(w/pic.naturalWidth,h/pic.naturalHeight);
+ function limit(c,n,half){return n<=2*half?n/2:clamp(c,half,n-half)}
+ x=limit(x,pic.naturalWidth,w/(2*s));y=limit(y,pic.naturalHeight,h/(2*s));
+ return {w,h,s,l:w/2-x*s,t:h/2-y*s}
+}
+function draw(){
+ if(!ready)return;
+ const {w,h,s,l,t}=transform(), bb=frames[f],ratio=window.devicePixelRatio||1;
+ $('left').textContent='NMS 后的原始框  ·  '+bb.length;
+ $('right').textContent=$('mode').selectedOptions[0].text+'  ·  '+bb.filter(show).length;
+ views.forEach((c,side)=>{
+  c.width=Math.round(w*ratio);c.height=Math.round(h*ratio);
+  const ctx=c.getContext('2d');ctx.scale(ratio,ratio);
+  ctx.drawImage(pic,l,t,s*pic.naturalWidth,s*pic.naturalHeight);
+  if($('hide').checked)return;
+  bb.forEach((b,j)=>{
+   if(side&&!show(b))return;
+   const X=l+b[0]*s,Y=t+b[1]*s;
+   const color=side?'#70f1c1':b[5]!==null?'#ffc267':'#bbbaff';
+   ctx.strokeStyle=j===selected?'white':color;
+   ctx.lineWidth=j===selected?2.6:zoom>1.5?1.8:1.1;
+   ctx.strokeRect(X,Y,(b[2]-b[0])*s,(b[3]-b[1])*s);
+   if($('score').checked){
+    ctx.fillStyle='#092121';ctx.fillRect(X,Y-16,34,16);
+    ctx.font='bold 13px Arial';ctx.fillStyle=color;ctx.fillText(b[4].toFixed(2),X+3,Y-3)
+   }
+  })
+ })
+}
+function describe(){
+ const b=frames[f][selected];
+ $('trace').style.display=b&&b[7]?'flex':'none';
+ $('visits').replaceChildren();
+ if(!b){$('detail').textContent='点击单个框查看判定，或用上方按钮逐一复核疑似重复框。';return}
+ const track=db.tracks[b[7]], parts=['框 #'+selected,'分数 '+b[4].toFixed(2),statuses[b[6]]];
+ if(b[5]!==null)parts.push('对应大框 #'+b[5]+'（'+frames[f][b[5]][4].toFixed(2)+'）');
+ if(track)parts.push(b[7],tones[track[1]]+'果',track[2]===null?'缺测':track[2]+' mm · '+(track[3]==='sensor'?'传感器':'视差'),track[0]);
+ if(track)for(const [i,j] of visits.get(b[7])){
+  const btn=document.createElement('button');btn.textContent='F'+i;
+  btn.classList.toggle('active',i===f);btn.onclick=()=>{pause();load(i,j)};
+  $('visits').append(btn)
+ }
+ $('detail').textContent=parts.join('　 /　 ')
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function load(i,j=-1){
+ f=clamp(i,0,frames.length-1);selected=j;ready=false;
+ $('slider').value=f;$('frame').textContent='F'+f+'　'+(f+1)+' / '+frames.length;
+ const img=pic=new Image();describe();
+ $('left').textContent=$('right').textContent='正在读取 F'+f;
+ img.onload=()=>{
+  if(img!==pic)return;
+  ready=true; const b=frames[f][selected];
+  if(b){x=(b[0]+b[2])/2;y=(b[1]+b[3])/2;zoom=5}
+  draw()
+ };
+ img.onerror=()=>{if(img===pic){pause();$('detail').textContent='找不到该帧的预览图片'}};
+ views.forEach(c=>c.getContext('2d').clearRect(0,0,c.width,c.height));
+ img.src='frames/'+f+'.jpg'
+}
+function pair(dir){
+ pause();
+ const current=pairs.findIndex(([i,j])=>i===f&&j===selected);
+ const next=current>=0?pairs[(current+dir+pairs.length)%pairs.length]:
+  dir>0?(pairs.find(p=>p[0]>=f)||pairs[0]):([...pairs].reverse().find(p=>p[0]<=f)||pairs[pairs.length-1]);
+ if(next){$('hide').checked=false;load(...next)}
+}
+function magnify(delta,px=views[0].clientWidth/2,py=views[0].clientHeight/2){
+ if(!ready)return;
+ const {s,w,h}=transform(),old=zoom;zoom=clamp(zoom*delta,1,32);
+ x+=(px-w/2)*(1-old/zoom)/s;y+=(py-h/2)*(1-old/zoom)/s;draw()
+}
+views.forEach((c,side)=>{
+ let anchor;
+ c.onwheel=e=>{e.preventDefault();magnify(e.deltaY<0?1.25:0.8,e.offsetX,e.offsetY)};
+ c.onpointerdown=e=>{if(!ready)return;pause();c.setPointerCapture(e.pointerId);anchor=[e.clientX,e.clientY,x,y]};
+ c.onpointermove=e=>{
+  if(!anchor||!ready)return;const {s}=transform();
+  x=anchor[2]-(e.clientX-anchor[0])/s;y=anchor[3]-(e.clientY-anchor[1])/s;draw()
+ };
+ c.onpointercancel=()=>anchor=null;
+ c.onpointerup=e=>{
+  if(!anchor||!ready)return;
+  const click=Math.hypot(e.clientX-anchor[0],e.clientY-anchor[1])<5;anchor=null;
+  if(!click)return;
+  const {s,l,t}=transform(),u=(e.offsetX-l)/s,v=(e.offsetY-t)/s;
+  let area=Infinity;selected=-1;
+  frames[f].forEach((b,j)=>{
+   if(side&&!show(b))return;
+   const a=(b[2]-b[0])*(b[3]-b[1]);
+   if(u>=b[0]&&u<b[2]&&v>=b[1]&&v<b[3]&&a<area){area=a;selected=j}
+  });describe();draw()
+ }
+});
+$('zoomIn').onclick=()=>magnify(1.5);$('zoomOut').onclick=()=>magnify(1/1.5);
+$('fit').onclick=()=>{zoom=1;draw()};
+$('prevPair').onclick=()=>pair(-1);$('nextPair').onclick=()=>pair(1);
+$('slider').oninput=e=>{pause();load(+e.target.value)};
+$('prev').onclick=()=>{pause();load(f-1)};$('next').onclick=()=>{pause();load(f+1)};
+$('play').onclick=()=>{
+ if(timer){pause();return}
+ if(f===frames.length-1)load(0);
+ $('play').textContent='暂停';
+ timer=setInterval(()=>{if(ready){if(f===frames.length-1)pause();else load(f+1)}},333)
+};
+$('score').onchange=$('hide').onchange=$('mode').onchange=draw;
+window.onresize=draw;
+const params=new URLSearchParams(location.search), wanted=Number(params.get('frame')),id=params.get('id');
+const start=Number.isInteger(wanted)?clamp(wanted,0,frames.length-1):0;
+load(start,id?frames[start].findIndex(b=>b[7]===id):-1);
+</script></body></html>

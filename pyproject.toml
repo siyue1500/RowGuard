@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rowguard-rgbd"
-version = "0.3.1"
+version = "0.4.0"
 description = "Stitch RGB-D crop rows, review fruit contours and count tomatoes across views"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,13 +12,18 @@ dependencies = ["numpy>=1.24,<3", "opencv-python-headless>=4.10,<5"]
 
 [project.optional-dependencies]
 count = ["scipy>=1.10"]
+yolo = ["scipy>=1.10", "ultralytics>=8.3.40,<9"]
 scanline = ["scipy>=1.10", "numba>=0.59"]
 
 [project.scripts]
 rowguard = "rowguard.__main__:main"
 
 [tool.setuptools]
-packages = ["rowguard"]
+packages = ["rowguard", "rowguard.comparison"]
+
+[tool.setuptools.package-data]
+"rowguard" = ["fruit_viewer.html", "sweep.html", "sweep_compare.html"]
+"rowguard.comparison" = ["viewer.html"]
 
 [tool.black]
 line-length = 100

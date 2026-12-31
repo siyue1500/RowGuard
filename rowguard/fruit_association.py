@@ -8,6 +8,16 @@ from .fruit_vision import observation_weight
 from .tracks import solve
 
 COLORS = ("red", "orange", "yellow", "green")
+BINS = (*COLORS, "unknown")
+
+
+def maturity(votes):
+    """判色只生成属性，颜色没有共识的果实仍有自己的轨迹及计数。"""
+    top, second = sorted(COLORS, key=lambda c: -votes[c])[:2]
+    total = sum(votes.values())
+    confidence = votes[top] / total if total else 0
+    label = top if confidence >= 0.55 and votes[top] - votes[second] >= 0.13 * total else "unknown"
+    return label, round(confidence, 4)
 
 
 def core_depth(mask, box, z, source):
@@ -79,7 +89,7 @@ def link_cost(a, b, scale, reference):
         return max(0.05, cost)
 
 
-def associate(nodes, scale, reference, max_gap=5):
+def associate(nodes, scale, reference, max_gap=5, *, far_mm=None):
     """Solve a one-to-one temporal graph. Never join detections from the same frame."""
     edges = []
     index = defaultdict(list)
@@ -88,6 +98,18 @@ def associate(nodes, scale, reference, max_gap=5):
         for f in range(max(0, b["frame"] - max_gap), b["frame"]):
             for key in range(row - 1, row + 2):
                 for i in index.get((f, key), ()):
+                    if far_mm:
+                        # 缺测区的背景深度可能达数米。限制最小视差，避免横移时把几乎
+                        # 停在同一像素位置的两串果实误连。保留正射模型及定位余量。
+                        a = nodes[i]
+                        travel = (a["origin"] - b["origin"]) / scale
+                        observed = (b["x"] - a["x"]) / scale
+                        if (
+                            abs(travel) > 55
+                            and np.sign(travel) * observed
+                            < 0.78 * min(1, reference / far_mm) * abs(travel) - 6
+                        ):
+                            continue
                     cost = link_cost(nodes[i], b, scale, reference)
                     if cost is not None:
                         edges.append((i, j, cost))
@@ -167,10 +189,7 @@ def decide(path, origins, width, scale, near, far, reference, anchors):
             if hypot(u - x, v - y) < max(best["r"] * 1.5, 20 * scale):
                 x, y = u, v
     votes = {c: sum(observation_weight(n) * n["votes"][c] for n in obs) for c in COLORS}
-    top, second = sorted(COLORS, key=lambda c: -votes[c])[:2]
-    total = sum(votes.values())
-    confidence = votes[top] / total if total else 0
-    color = top if confidence >= 0.55 and votes[top] - votes[second] >= 0.13 * total else "unknown"
+    color, confidence = maturity(votes)
     measured = [n["depth_mm"] for n in obs if n["direct"]]
     estimated = [n["depth_mm"] for n in obs if n["depth_mm"] is not None]
     pred = disparity(obs, scale, reference)
@@ -194,8 +213,6 @@ def decide(path, origins, width, scale, near, far, reference, anchors):
         status, reason = "review", "果心深度冲突"
     elif mode == "partial":
         status, reason = "review", "遮挡或断轨，未穿过中心线"
-    elif color == "unknown":
-        status, reason = "review", "颜色票不足或不一致"
     elif quality < 0.46:
         status, reason = "review", "轮廓不稳定"
     return dict(

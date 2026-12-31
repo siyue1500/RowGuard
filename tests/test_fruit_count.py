@@ -104,7 +104,7 @@ class CountCases(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             reports = count_all(self.root, self.out, calibration=cal)
         self.assertEqual([g["total"] for g in reports], [4, 2, 3])
-        self.assertEqual(reports[0]["counts"], dict.fromkeys(COLORS, 1))
+        self.assertEqual(reports[0]["counts"], dict(dict.fromkeys(COLORS, 1), unknown=0))
         self.assertEqual(reports[0]["weighed"], 4)
         self.assertIsNone(reports[1]["weight_g"])
         self.assertIsNone(reports[2]["volume_cm3"])
@@ -274,7 +274,7 @@ class CountCases(unittest.TestCase):
         result = decide(path, origins, 320, 1, 0, 1200, 800, {})
         self.assertEqual((result["color"], result["status"]), ("red", "counted"))
         ambiguous = decide(path[:2], origins, 320, 1, 0, 1200, 800, {})
-        self.assertEqual((ambiguous["color"], ambiguous["status"]), ("unknown", "review"))
+        self.assertEqual((ambiguous["color"], ambiguous["status"]), ("unknown", "counted"))
         for n in path:
             n["direct"] = False
         result = decide(path, origins, 320, 1, 0, 1200, 800, {})

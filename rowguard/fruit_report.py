@@ -58,6 +58,7 @@ def _group(report):
     if not directory:
         raise ValueError("Group must be a single relative directory name")
     result["directory"] = directory
+    result["frame_review"] = bool(config.get("frame_review"))
     result["annotated"] = bool(report.get("annotated", True))
     result["fruits"] = [
         {**{k: row.get(k) for k in _ROW_FIELDS}, "thumb": _local_url(row.get("thumb"))}
@@ -125,7 +126,7 @@ strong {font-size:36px;line-height:1.3}
 .swatches button[aria-pressed=true] {background:#edf6ef;border-color:#297550}
 .chip:before {content:"";display:inline-block;width:10px;height:10px;
  border-radius:50%;margin-right:7px;background:var(--tone,#929e99)}
-.red {--tone:#d64a43}.orange {--tone:#f28a36}.yellow {--tone:#efc024}.green {--tone:#61a55a}
+.red {--tone:#d64a43}.orange {--tone:#f28a36}.yellow {--tone:#efc024}.green {--tone:#61a55a}.unknown {--tone:#aaa6cd}
 .bar span {background:var(--tone)}
 .metric {padding:12px 0;border-bottom:1px solid #e7ece7}
 .metric b {font-size:22px}
@@ -184,6 +185,7 @@ dialog p {white-space:pre-line;overflow-wrap:anywhere}
 </div>
 <section id="details">
 <div class="line spread head"><h2>逐果记录</h2><div class="line">
+<a id="frameReview" target="_blank" rel="noopener" hidden>逐帧检测与去重 ↗</a>
 <a id="annotated" target="_blank" rel="noopener">查看编号长图 ↗</a>
 <a id="fruitFile" download>逐果 CSV</a><a id="obsFile" download>逐帧观测 CSV</a></div></div>
 <div class="filters line">
@@ -202,7 +204,7 @@ dialog p {white-space:pre-line;overflow-wrap:anywhere}
 </section></main>
 <dialog id="photo"><div class="line spread"><h2 id="photoTitle"></h2>
 <form method="dialog"><button>关闭</button></form></div>
-<img id="large" alt="原照片段"><p id="caption"></p></dialog>
+<img id="large" alt="原照片段"><p id="caption"></p><a id="trackFrame" target="_blank" rel="noopener" hidden>定位到该轨迹的原帧 ↗</a></dialog>
 <script type="application/json" id="records">@@DATA@@</script>
 <script>
 "use strict";
@@ -233,7 +235,10 @@ function choose(i){
  group=groups[i];
  Array.from($('groups').children).forEach((e,j)=>e.setAttribute('aria-pressed',String(i===j)));
  $('title').textContent=name(group)+' · 组内计数';
- const model=group.detector==='onnx'?'ONNX · '+group.model_name:
+ $('frameReview').hidden=!group.frame_review;
+ if(group.frame_review)$('frameReview').href=group.directory+'/frames.html';
+ else $('frameReview').removeAttribute('href');
+ const model=group.detector==='yolo'?'YOLO · '+group.model_name:group.detector==='onnx'?'ONNX · '+group.model_name:
   group.detector==='opencv'?'OpenCV 颜色与形状':group.detector||'';
  $('frames').textContent=[fmt(group.frames)+' 帧',model].filter(Boolean).join(' · ');
  $('warning').hidden=!group.annotation_warning;
@@ -243,7 +248,7 @@ function choose(i){
  $('excluded').textContent='已剔除 '+fmt(group.excluded);
  $('bar').replaceChildren();$('colors').replaceChildren();$('measurements').replaceChildren();
  for(const [key,label] of tones){
-  if(key==='unknown')continue;
+  if(key==='unknown'&&!group.counts[key])continue;
   const n=group.counts[key]||0;
   const bar=add($('bar'),'span','',key);
   bar.style.width=(group.total?100*n/group.total:0)+'%';
@@ -266,6 +271,9 @@ function choose(i){
 function showPhoto(r){
  $('photoTitle').textContent=r.id+' · '+tones.get(color(r.color));
  $('large').src=r.thumb;
+ $('trackFrame').hidden=!group.frame_review;
+ if(group.frame_review)$('trackFrame').href=group.directory+'/frames.html?frame='+encodeURIComponent(r.frame)+'&id='+encodeURIComponent(r.id);
+ else $('trackFrame').removeAttribute('href');
  $('caption').textContent=name(group)+' · 第 '+fmt(r.frame)+' 帧 · '+fmt(r.views)+' 次观测\\n'+
   '长图坐标 ('+fmt(r.x,1)+', '+fmt(r.y,1)+') · 深度 '+fmt(r.depth_mm)+' mm'+
   (Number.isFinite(r.detector_score)?' · 检测分数 '+fmt(r.detector_score,3):'');

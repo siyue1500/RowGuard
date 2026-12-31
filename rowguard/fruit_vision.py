@@ -337,6 +337,8 @@ def detect_frame(bgr, scale=1, seeds=(), boxes=None):
                 bgr, scale, p, (), dict(box, rect=(left, top, right, bottom), score=score)
             )
             if result:
+                if "box_index" in box:
+                    result["box_index"] = box["box_index"]
                 accepted.append(result)
     kept = []
     for a in sorted(accepted, key=observation_weight, reverse=True):

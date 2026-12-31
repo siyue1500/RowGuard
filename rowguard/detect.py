@@ -48,6 +48,7 @@ def supplement(scene, reference_mm=800):
     ]
     extra = []
     prev = []
+    last = None
     for i, frame in enumerate(scene.frames):
         rgb, z, _ = scene.frame(i)
         if s > 1:
@@ -59,7 +60,7 @@ def supplement(scene, reference_mm=800):
         current = [
             o for o in peaks(rgb, z, scene.near, scene.far) if abs(o[0] - mid) < width * 0.35
         ]
-        if i:
+        if last is not None:
             dx = last - origin
             for a in prev:
                 x, y, r, d, patch = a
@@ -126,7 +127,6 @@ def compact(chip, r, s):
     y, x = np.ogrid[-c : c + 1, -c : c + 1]
     d = np.hypot(x, y) / r
     b, g, red = cv.split(chip)
-    peak = np.maximum(g, red)
     color = (red > 100) & (red > g * 1.3) & (b < red * 0.6)
     lime = (g > 110) & (red > 0.73 * g) & (b < 0.6 * g)
     flesh = color | lime | (np.minimum(np.minimum(g, b), red) > 145)
