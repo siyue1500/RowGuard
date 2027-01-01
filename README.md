@@ -2,7 +2,7 @@
 
 **RowGuard 用微调的 YOLOv8n 检测温室番茄，结合深度和跨帧轨迹去重，再分别统计红、橙、黄、青果。** 同一排植株的 RGB-D 照片会拼成前景长图，方便在离线网页中对照原帧，检查漏计和重复计数。
 
-[检测效果](docs/consensus.jpg) · [五帧拼接](docs/row-showcase.png) · [三组实拍结果](docs/consensus.zh-CN.md#实拍记录与限制) · [下载 v0.4.0](https://github.com/siyue1500/RowGuard/releases/tag/v0.4.0) · [English](docs/english.md)
+[微调教程与训练参数](docs/finetune.zh-CN.md) · [检测效果](docs/consensus.jpg) · [五帧拼接](docs/row-showcase.png) · [三组实拍结果](docs/consensus.zh-CN.md#实拍记录与限制) · [下载 v0.4.0](https://github.com/siyue1500/RowGuard/releases/tag/v0.4.0) · [English](docs/english.md)
 
 **实测效果**　9 张实拍图中，微调 YOLOv8n 从单模型改为双模型复核后，额外预测框从 45 个降到 29 个，精确率从 87.57% 提升到 91.62%，召回率保持 98.45%。这些是单帧检测指标，整排计数仍需逐果核对。
 
@@ -10,14 +10,17 @@
 
 三组共 428 帧的实拍结果使用两份微调的单类番茄权重。主模型对原图和镜像各检测一次，辅助模型复核弱框。OpenCV 参与配准和图像处理。下面的命令缺少权重会报错，不会切换到颜色规则检测。
 
-1. 使用 Python 3.10+，按设备安装 PyTorch。将两份可信的番茄检测权重放在 `models/main.pt` 和 `models/prior.pt`。源码包不含私有权重和温室原始数据。
+1. 使用 Python 3.10+，按设备安装 PyTorch 和 torchvision。下方脚本会从 v0.4.0 下载并校验[主模型 main.pt](https://github.com/siyue1500/RowGuard/releases/download/v0.4.0/main.pt) 和[辅助模型 prior.pt](https://github.com/siyue1500/RowGuard/releases/download/v0.4.0/prior.pt)，共约 12.36 MB。无需自行训练。
 2. 按[输入格式](docs/format.md)准备 `captures/left/strip.json`。实拍序列需单向横移、有重叠，提供对齐的彩色图、毫米深度图、深度来源及水平位移。
 3. 在项目根目录运行以下命令。500–1200 毫米是本次温室的前景范围，可以调整。
 
 ```bash
 python -m pip install ".[scanline,yolo]"
+python download_models.py
 python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensus-weights models/prior.pt --near-mm 500 --far-mm 1200 --out results/left
 ```
+
+[当前 main 分支源码](https://github.com/siyue1500/RowGuard/archive/refs/heads/main.zip)包含下载脚本和训练配置。旧版 v0.4.0 标签源码可手动把两份权重放进 `models/`，跳过下载命令。温室原始数据与标注未公开。[只有单张照片时如何检测](docs/finetune.zh-CN.md#1-下载并验证模型)
 
 打开 `results/left/index.html` 查看逐帧轨迹与长图检测。去掉 `--groups left` 可分别处理左侧、右侧和左侧 4K 三组。只有一份权重时，去掉 `--consensus-weights models/prior.pt` 即可运行单模型。
 
@@ -49,7 +52,7 @@ python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensu
 
 ```bash
 python -m pip install ".[yolo]"
-python -m rowguard count captures --yolo models/best.pt --near-mm 500 --far-mm 1200 --suppress-nested --frame-review --out outputs/filtered
+python -m rowguard count captures --yolo models/main.pt --near-mm 500 --far-mm 1200 --suppress-nested --frame-review --out outputs/filtered
 ```
 
 打开 `outputs/filtered/report.html`，选组后点“逐帧检测与去重”。从果实缩略图可定位到对应帧，查看同一轨迹的不同视角。

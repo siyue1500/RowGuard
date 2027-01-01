@@ -30,7 +30,7 @@ python -m venv .venv
 | 已有清单，只运行计数 | `python -m pip install ".[count]"` | 基础包及 `scipy>=1.10`，用于跨帧匹配 |
 | 完整拼接和计数 | `python -m pip install ".[count,scanline]"` | 上述包及 `numba>=0.59`，用于拼接中的加速计算 |
 
-安装配置见 [pyproject.toml](../pyproject.toml)。默认模式和 OpenCV DNN 推理均可用 CPU，无需 PyTorch、CUDA 或额外的 ONNX 推理框架。仓库不含采集序列、相机标定值或检测权重。
+安装配置见 [pyproject.toml](../pyproject.toml)。默认模式和 OpenCV DNN 推理均可用 CPU，无需 PyTorch、CUDA 或额外的 ONNX 推理框架。采集序列和相机标定值需要自备。可另行[下载 YOLOv8n 检测权重](finetune.zh-CN.md)。
 
 ## 2. 用合成数据检查安装
 

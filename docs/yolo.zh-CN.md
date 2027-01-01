@@ -6,11 +6,11 @@
 
 ## 跑一次完整计数
 
-在仓库根目录安装可选依赖。准备可信的单类别番茄检测权重 `models/best.pt`。权重、实拍序列和训练标签均不随代码分发。不要加载来源不明的 PyTorch 检查点。
+在仓库根目录安装可选依赖。准备可信的单类别番茄检测权重 `models/main.pt`。在 main 分支根目录运行 `python download_models.py` 获取[公开权重](finetune.zh-CN.md)。实拍序列和训练标签不公开。不要加载来源不明的 PyTorch 检查点。
 
 ```bash
 python -m pip install ".[yolo]"
-python -m rowguard count captures --yolo models/best.pt --near-mm 500 --far-mm 1200 --suppress-nested --frame-review --out outputs/filtered
+python -m rowguard count captures --yolo models/main.pt --near-mm 500 --far-mm 1200 --suppress-nested --frame-review --out outputs/filtered
 ```
 
 输入示例为 `captures/left/registered/input.json`。右侧和左侧 4K 使用 `right` 与 `left_4k`。只跑左侧可加 `--groups left`。每组独立建立轨迹，左侧 4K 可能与左侧重叠，不能直接相加。已有输出请另选空目录。运行结束打开 `outputs/filtered/report.html`。

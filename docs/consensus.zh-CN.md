@@ -8,10 +8,11 @@
 
 ## 运行
 
-准备单向横移的配准序列，以及两份本地可信的单类别番茄检测权重。请按[连续照片处理说明](sweep.zh-CN.md)准备输入。默认的 OpenCV 合成示例无需权重。
+[下载公开权重或学习微调](finetune.zh-CN.md)。请按[连续照片处理说明](sweep.zh-CN.md)准备输入。默认的 OpenCV 合成示例无需权重。
 
 ```bash
 python -m pip install ".[scanline,yolo]"
+python download_models.py
 python -m rowguard.sweep captures --groups left --yolo models/main.pt --near-mm 500 --far-mm 1200 --out results/single
 python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensus-weights models/prior.pt --near-mm 500 --far-mm 1200 --out results/dual
 ```
@@ -20,7 +21,7 @@ python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensu
 
 ## 核对实际使用的模型
 
-本次三组共 428 帧使用两个单类 YOLOv8n 微调检查点，类别为 `tomato`。主模型是继续微调后的最后一轮权重，辅助模型是前一轮训练的最佳权重。文件名可以修改。下表是本次实验记录中的 SHA-256，便于区分同名的检查点。
+本次三组共 428 帧使用两个单类 YOLOv8n 微调检查点，类别为 `tomato`。主模型是继续微调后的最后一轮权重，辅助模型是前一轮训练的最佳权重。文件名可以修改。公开文件已去除训练路径与训练状态，模型参数不变。核对新下载的文件请使用[发布文件 SHA-256](finetune.zh-CN.md#1-下载并验证模型)。下表仅对应原始实验记录。
 
 | 模型 | 参数 | 原始检查点 SHA-256 |
 | --- | --- | --- |
@@ -75,4 +76,4 @@ python -m rowguard.evaluate results/dual/counts validation --out results/dual.cs
 | 右侧 144 帧 | 981 → 977 | 1019 → 1022 | 938 → 942 | 124 → 115 | 38 → 45 |
 | 左侧 4K 18 帧 | 102 → 102 | 102 → 101 | 99 → 99 | 6 → 5 | 0 → 1 |
 
-三组单边项合计从 436 降到 408，三组总数绝对差均扩大。两种方法可能同时遗漏同一个目标，数量相近也可能来自误差抵消。建议用逐帧轨迹作为初步统计，结合原帧人工核查遮挡和近邻冲突。仓库不含温室采集数据、逐图标签或私有权重，读者可在自己的数据上复用程序。
+三组单边项合计从 436 降到 408，三组总数绝对差均扩大。两种方法可能同时遗漏同一个目标，数量相近也可能来自误差抵消。建议用逐帧轨迹作为初步统计，结合原帧人工核查遮挡和近邻冲突。两份公开权重可在自己的数据上运行。温室采集数据与逐图标签不公开。

@@ -10,4 +10,4 @@
 - 保留 OpenCV 默认检测和独立分组计数，增加[逐帧与长图、预训练检测器对照](docs/comparison.zh-CN.md)。
 - [本地单类 YOLO](docs/yolo.zh-CN.md) 支持原始预测缓存、按组回放和可选嵌套小框抑制。抑制发生在轮廓提取与跨帧关联之前。
 - 逐框 CSV 保留去重关系、轨迹号和状态。计数报告可跳转到完整原帧并跟随轨迹查看其他视角。
-- 不分发温室原始数据、本地训练标注或模型权重。
+- 在 [v0.4.0 Release](https://github.com/siyue1500/RowGuard/releases/tag/v0.4.0) 单独提供主辅模型。main 分支补充校验下载脚本和[七阶段微调记录](docs/finetune.zh-CN.md)。温室原始数据和逐图标注未公开。

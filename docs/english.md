@@ -4,7 +4,7 @@ RowGuard uses fine-tuned YOLOv8n detectors to locate tomatoes, links observation
 
 ## Run the two-model field pipeline
 
-Use Python 3.10+ and PyTorch with a [registered input sequence](format.md) and two trusted single-class tomato checkpoints. The source archive excludes private weights and field data. Adjust the depth range for your camera.
+Use Python 3.10+ and PyTorch with a [registered input sequence](format.md) and two trusted single-class tomato checkpoints. Run `python download_models.py` on main to fetch both verified [release assets](https://github.com/siyue1500/RowGuard/releases/tag/v0.4.0). With the original tag archive, place `main.pt` and `prior.pt` under `models/` manually. See the [fine-tuning guide](finetune.zh-CN.md) and [training configurations](../training). Field images and annotations remain private. Adjust the depth range for your camera.
 
 ```bash
 python -m pip install ".[scanline,yolo]"

@@ -4,11 +4,11 @@
 
 ## 选择照片
 
-在仓库目录安装拼接和 YOLO 所需的依赖。使用 Python 3.10 及以上，安装前按本机环境准备好 PyTorch。需要可信的本地单类别番茄检测权重。现有 [OpenCV 流程](opencv.zh-CN.md) 和 [已有配准数据的逐帧流程](yolo.zh-CN.md) 保留原入口。
+在仓库目录安装拼接和 YOLO 所需的依赖。使用 Python 3.10 及以上，安装前按本机环境准备好 PyTorch。在 main 分支根目录运行 `python download_models.py` 可获取[两份微调权重](finetune.zh-CN.md)。现有 [OpenCV 流程](opencv.zh-CN.md) 和 [已有配准数据的逐帧流程](yolo.zh-CN.md) 保留原入口。
 
 ```bash
 python -m pip install ".[scanline,yolo]"
-python -m rowguard.sweep captures --groups left --start 149 --count 5 --yolo models/best.pt --pack-frames --out results/left_f149_5
+python -m rowguard.sweep captures --groups left --start 149 --count 5 --yolo models/main.pt --pack-frames --out results/left_f149_5
 ```
 
 输入为 `captures/left.json` 或 `captures/left/strip.json`，后者优先。另两组名为 `right` 和 `left_4k`。每帧需要对齐的 RGB、毫米深度、深度来源和单向横移位置 `origin`，见[输入格式](format.md)。采用 720 像素宽的参考坐标，支持原图宽 720 或 2160。普通散乱照片缺少配准位置和深度，需要先准备这些数据。
