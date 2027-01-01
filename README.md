@@ -1,25 +1,38 @@
-# RowGuard RGB-D · v0.4.0
+# RowGuard · 温室番茄长图拼接与计数
 
-**用 OpenCV 将温室横移拍摄的 RGB-D 序列拼成长图，逐帧检测番茄，按轨迹统计红、橙、黄、青果。**
+**RowGuard 把温室横移拍摄的彩色图和深度图（RGB-D）拼成前排植株长图，跨帧跟踪番茄，去重后按红、橙、黄、青统计数量。** 在离线报告里可以对照长图和原帧，检查漏计与重复计数。
 
-同一颗番茄可能在连续五帧中都出现。RowGuard 尝试把五次观测连成一条轨迹，给它一个编号。长图显示位置，原始帧保留轮廓和深度，方便逐果复查。默认流程在 CPU 上离线运行，不需要训练模型或下载权重。
+[五帧拼接效果](docs/row-showcase.png) · [检测前后对比](docs/consensus.jpg) · [三组实拍结果](docs/consensus.zh-CN.md#实拍记录与限制) · [下载 v0.4.0 源码](https://github.com/siyue1500/RowGuard/archive/refs/tags/v0.4.0.zip) · [English](docs/english.md)
 
-| 想做什么 | 从这里开始 |
-| --- | --- |
-| 没有拍摄数据，先跑通一次 | [五帧合成示例](#首次运行自动计数) |
-| 拼接自己的 RGB-D 序列 | [准备数据与光流拼接](docs/scanline.md) |
-| 按果实轨迹统计数量和成熟度 | [OpenCV 默认流程](docs/opencv.zh-CN.md) · [本地 YOLO](docs/yolo.zh-CN.md) |
-| 排查果实漏计、重复和误检 | [双模型复核、三组结果及独立标注评估](docs/consensus.zh-CN.md) |
+**实测效果**　9 张实拍图中，YOLO 双模型复核将额外预测框从 45 个减至 29 个，精确率从 87.57% 提升到 91.62%。两种方案都匹配了 322 个明确标注框中的 317 个。单帧检测指标不能代表整排计数准确率。
 
-**有微调番茄 YOLO 权重时**，可用[选取连续帧、拼接压缩、跨帧去重和长图独立复核](docs/sweep.zh-CN.md)。通过 `--start` 和 `--count` 调整输入区间，在离线页面同步查看原帧、长图与逐帧新增果实。
+## 首次运行自动计数
 
-**v0.4.0 新增** [两种 OpenCV 计数方式的对比与漏检复核](docs/comparison.zh-CN.md)。下图从同一张拼接图截取局部。青圈是逐帧轨迹的位置，橙框是长图检测结果，粉叉对应抽查时未匹配的果心。
+解压源码，用 Python 3.10+ 在项目根目录运行以下命令。默认使用 OpenCV，普通 CPU 就能跑五帧合成示例，无需 GPU、拍摄数据或模型权重。
+
+```bash
+python -m pip install ".[count]"
+python -c "from rowguard.demo import fixture; fixture('outputs/demo-source/left/registered')"
+python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-count
+```
+
+打开 `outputs/demo-count/report.html`，可看到 5 帧中的 16 次观测归为 4 颗合成果实（红 2、橙 1、青 1）。要试跑从拼接到计数的完整流程，请看[合成序列示例](#从序列到统计报告)。
+
+## 使用自己的数据
+
+- **实拍拼接**　准备单向横移、有重叠的序列，提供已对齐的彩色图、毫米深度图和水平位移。补过深度的图还要提供深度来源图。请先核对[输入格式与尺寸要求](docs/format.md)和[拼接步骤](docs/scanline.md)。
+- **OpenCV 计数**　按[安装与使用手册](docs/count.zh-CN.md)放置配准数据，运行 `python count_tomatoes.py`。Windows 也可双击 [CountTomatoes.cmd](CountTomatoes.cmd)。
+- **可选 YOLO**　[逐帧复核](docs/sweep.zh-CN.md)可选取连续帧，同步查看原帧、长图与新增果实。[双模型复核](docs/consensus.zh-CN.md)需要自备两份单类番茄检测权重。仓库不含温室原始数据或私有权重。
+
+## 逐帧计数与长图检测
+
+下图对比[两种 OpenCV 计数方式](docs/comparison.zh-CN.md)。青圈是逐帧轨迹的位置，橙框是长图检测结果，粉叉对应抽查时未匹配的果心。
 
 ![三组实拍局部，逐帧计数与长图直接检测的差异](docs/compare-opencv.jpg)
 
 [查看重复计数与相邻帧证据](docs/compare-duplicates.jpg) · [版本记录](CHANGELOG.md)
 
-**[安装与使用手册](docs/count.zh-CN.md)** · **[果实检测方法与实测图](docs/detectors.md)** · **[技术原理与计算示例](docs/technical.zh-CN.md)** · [输入格式](docs/format.md) · [中文代码课](docs/learning.zh-CN.md) · [English](docs/english.md)
+**[OpenCV 计数原理](docs/opencv.zh-CN.md)** · **[果实检测方法与实测图](docs/detectors.md)** · **[技术原理与计算示例](docs/technical.zh-CN.md)** · [中文代码课](docs/learning.zh-CN.md)
 
 ## 项目目标与当前功能
 
@@ -32,18 +45,6 @@
 | 估算单果体积和可见果重 | [原帧实测深度、内参和椭球近似](rowguard/fruit_size.py)，分别报告可测和可估重的颗数 | 体积需要相机内参，估重还需要密度或称重样本。缺少依据时留空 |
 
 **验证边界**　已用三组实拍做局部果心抽查，仍缺少整排逐果真值、卡尺与采收称重验证。计入数量可能包含误报和重复，也可能漏掉遮挡果。报告中的可见果重不能直接当作采收产量。详见[验证记录与局限](docs/validation.md)。
-
-## 首次运行自动计数
-
-在仓库根目录使用 Python 3.10+。下面的五帧合成示例无需下载照片或权重。
-
-```bash
-python -m pip install ".[count]"
-python -c "from rowguard.demo import fixture; fixture('outputs/demo-source/left/registered')"
-python count_tomatoes.py outputs/demo-source --groups left --out outputs/demo-count
-```
-
-打开 `outputs/demo-count/report.html`，应看到 4 颗合成目标。已有三组配准数据时，按[目录说明](docs/count.zh-CN.md)放置数据，双击 [CountTomatoes.cmd](CountTomatoes.cmd) 或运行 `python count_tomatoes.py`。要从横移序列开始，请看下面的拼接示例。
 
 ## 使用本地 YOLO 与逐帧复核
 
@@ -58,7 +59,7 @@ python -m rowguard count captures --yolo models/best.pt --near-mm 500 --far-mm 1
 
 ## 怎样检测果实
 
-默认用 **OpenCV 颜色与形状规则**寻找果心，再从原图分离相邻果实、用深度排除后排，最后跨帧关联和判色。上一节运行成功后，可使用同一份输入做对照。
+默认用 **OpenCV 颜色与形状规则**寻找果心，再从原图分离相邻果实、用深度排除后排，最后跨帧关联和判色。运行[五帧合成示例](#首次运行自动计数)后，可使用同一份输入做对照。
 
 ```bash
 python -m rowguard.compare outputs/demo-source --groups left --out outputs/demo-compare
