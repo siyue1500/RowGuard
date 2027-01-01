@@ -1,14 +1,21 @@
-# RowGuard RGB-D
+# RowGuard · RGB-D tomato tracking and counting
 
-Version 0.4.0 adds an offline comparison viewer. After the counting example below, run `python -m rowguard.compare outputs/demo-source --groups left --out outputs/demo-compare` and open `outputs/demo-compare/left/index.html`. The default compares OpenCV tracks with detections on a stitched panorama. Add `--tomato-acl` for the optional frame-level model comparison. See the [method and limitations](comparison.zh-CN.md).
+RowGuard uses fine-tuned YOLOv8n detectors to locate tomatoes, links observations across overlapping RGB-D frames and reports red, orange, yellow and green counts. Review each track alongside a stitched panorama in an offline viewer.
 
-RowGuard joins rectified, horizontally translated RGB-D views and audits fruit tracks in row panoramas. You can also use the repair stage with an existing registration. It uses NumPy and OpenCV on CPU. The default pipeline runs offline. The optional pretrained detector downloads a version-pinned ONNX file on first use.
+## Run the two-model field pipeline
 
-For a registered strip, install `.[scanline,yolo]` and run `python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensus-weights models/prior.pt --out outputs/review`. Supply two trusted single-class tomato checkpoints, or omit the second model for single-model inference. The [validation guide](consensus.zh-CN.md) covers image-level scoring and the limits of track and panorama agreement. The field data and private weights stay local.
+Use Python 3.10+ and PyTorch with a [registered input sequence](format.md) and two trusted single-class tomato checkpoints. The source archive excludes private weights and field data. Adjust the depth range for your camera.
 
-## Count tomatoes by camera group
+```bash
+python -m pip install ".[scanline,yolo]"
+python -m rowguard.sweep captures --groups left --yolo models/main.pt --consensus-weights models/prior.pt --near-mm 500 --far-mm 1200 --out results/left
+```
 
-Track visible fruit across overlapping frames, then report red, orange, yellow and green counts separately for the left, right and left 4K groups. The local HTML report links each ID to a source crop and observation records. The built-in detector runs on CPU. An optional local tomato-only ONNX detector can replace its proposals.
+Open `results/left/index.html`. This command requires both weights and never falls back to color-based detection. The [evaluation](consensus.zh-CN.md) covers nine labeled frames and three separate sequences. Single-frame precision reached 91.62% at 98.45% recall. Whole-row count accuracy has yet to be established.
+
+## OpenCV baseline and synthetic demo
+
+Track visible fruit across overlapping frames, then report red, orange, yellow and green counts separately for the left, right and left 4K groups. The local HTML report links each ID to a source crop and observation records. This separate baseline uses OpenCV on CPU. An optional local tomato-only ONNX detector can replace its proposals.
 
 ```bash
 python -m pip install ".[count]"
